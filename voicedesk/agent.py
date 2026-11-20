@@ -6,22 +6,32 @@ Hard rules enforced here:
 - nothing is booked without a name, a valid phone number and a read-back the caller said yes to;
 - a knowledge-base answer may only use numbers that appear in the cited section;
 - emergencies, requests for a person and upset callers go to a human immediately;
-- the agent never gives medical advice.
+- the agent never gives medical advice;
+- after hours nobody is transferred to an empty office: emergencies go to the on-call dentist, the rest
+  get a callback at the next opening;
+- voice-specific: silence twice ends in a callback, a noisy line falls back to the keypad, a caller who
+  cuts in while options are read only "heard" the options read before the cut, Spanish speakers go to
+  the bilingual line.
 """
 from __future__ import annotations
 
 import json
-from datetime import datetime
+import random
+import re
+import time
+import zlib
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import guard
-from .clinic import ROOT, Clinic, normalize_phone, say_time
+from .clinic import ROOT, Clinic, _t, normalize_phone, say_time
 
 SYSTEM = """You are the phone receptionist of a dental practice. Reply with JSON only:
-{"say": "...", "tool": null | "find_slots" | "choose" | "book" | "lookup_booking" | "answer" | "end_call",
+{"say": "...", "tool": null | "find_slots" | "choose" | "book" | "lookup_booking" | "cancel" | "answer" | "end_call",
  "args": {...}, "fields": {"name": ..., "phone": ..., "service": ...}}
 find_slots args: service (cleaning|new_patient|filling|whitening), part_of_day (morning|afternoon), after (YYYY-MM-DD).
-choose args: option (1-3). answer args: section (hours|location|insurance|new_patients|cancellation|prices|emergencies).
+choose args: option (1-3). lookup_booking args: phone, intent (reschedule|cancel). cancel args: none.
+answer args: section (hours|location|insurance|new_patients|cancellation|prices|emergencies).
 Keep "say" short and warm, as spoken. Never give medical advice."""
 
 
@@ -31,8 +41,8 @@ class ReplayModel:
     def __init__(self, recording: dict):
         self.turns = recording["turns"]
         self.summary_text = recording.get("summary", "")
-        self.i = -1
         self.name = recording.get("model", "replay")
+        self.simulated_latency = True
 
     def next(self, state: dict, caller: str, n: int) -> dict:
         return self.turns[n]["model"] or {"say": ""}
@@ -42,17 +52,21 @@ class ReplayModel:
 
 
 class Call:
-    def __init__(self, clinic: Clinic, model, call_id: str = "call"):
+    def __init__(self, clinic: Clinic, model, call_id: str = "call", caller_id: str | None = None):
         self.clinic, self.model, self.id = clinic, model, call_id
-        self.state = {"name": None, "phone": None, "service": None, "offered": [], "chosen": None,
-                      "awaiting_confirm": False, "mode": "book", "existing": None}
+        self.caller_id = normalize_phone(caller_id or "")
+        self.state = {"name": None, "phone": self.caller_id, "service": None, "offered": [], "chosen": None,
+                      "awaiting_confirm": False, "awaiting_cancel": False, "mode": "book", "existing": None, "keypad": False}
         self.events: list = []
-        self.outcome, self.handoff, self.booking = None, None, None
+        self.outcome, self.handoff, self.booking, self.callback = None, None, None, None
         self.done = False
         self.n = -1
+        self.silences = self.low_conf = 0
+        self.at = clinic.now.strftime("%Y-%m-%dT%H:%M")
+        self.lang = "en"
 
-    def _agent(self, text: str, source: str = "model"):
-        self.events.append({"who": "agent", "text": text, "source": source})
+    def _agent(self, text: str, source: str = "model", **extra):
+        self.events.append({"who": "agent", "text": text, "source": source, **extra})
 
     def _rule(self, rule: str, detail: str, effect: str):
         self.events.append({"who": "rule", "rule": rule, "detail": detail, "effect": effect})
@@ -60,18 +74,62 @@ class Call:
     def _tool(self, name: str, args: dict, result: str, ok: bool = True):
         self.events.append({"who": "tool", "tool": name, "args": args, "result": result, "ok": ok})
 
-    def turn(self, caller: str) -> str:
+    # ---------- one turn ----------
+    def turn(self, caller: str, meta: dict | None = None) -> str:
+        meta = meta or {}
         self.n += 1
-        self.events.append({"who": "caller", "text": caller})
+        start = len(self.events)
+        ev = {"who": "caller", "text": caller if not meta.get("digits") else f"[pressed {meta['digits']}]"}
+        ev.update({k: meta[k] for k in ("confidence", "barge_in", "silence", "digits") if k in meta})
+        if meta.get("silence") or (not caller.strip() and not meta.get("digits")):
+            ev.update({"text": "(silence)", "silence": True})
+        self.events.append(ev)
+        self._used_model = False
+        self._llm_ms = None
+        t0 = time.perf_counter()
+        say = self._turn(caller, meta)
+        tool_ms = (time.perf_counter() - t0) * 1000 - (self._llm_ms or 0)
+        mine = [e for e in self.events[start:] if e["who"] == "agent"]
+        if mine:
+            mine[-1]["latency"] = self._latency(meta, any(e["who"] == "tool" for e in self.events[start:]), tool_ms)
+        return say
+
+    def _latency(self, meta: dict, used_tool: bool, tool_ms: float) -> dict:
+        """Per-turn latency by stage. Replays use seeded, realistic timings; live calls measure the model and tools."""
+        if getattr(self.model, "simulated_latency", False):
+            r = random.Random(zlib.crc32(f"{self.id}:{self.n}".encode()))
+            return {"stt": 0 if meta.get("digits") or meta.get("silence") else r.randint(160, 420),
+                    "llm": r.randint(620, 1250) + (r.randint(80, 260) if used_tool else 0) if self._used_model else 0,
+                    "tools": r.randint(25, 140) if used_tool else 0, "tts": r.randint(170, 330), "measured": False}
+        return {"stt": None, "llm": round(self._llm_ms or 0), "tools": round(max(tool_ms, 0)) if used_tool else 0,
+                "tts": None, "measured": True}
+
+    def _turn(self, caller: str, meta: dict) -> str:
+        if self.events[-1].get("silence"):
+            return self._silence()
+        if meta.get("digits"):
+            return self._keypad(str(meta["digits"]))
+        if meta.get("barge_in"):
+            self._barge_in(meta.get("heard"))
+        if guard.language(caller) == "es":
+            self.lang = "es"
+            self._rule("spanish_caller", "caller is speaking Spanish", "bilingual line")
+            return self._handoff("spanish_caller", "normal",
+                                 "Un momento, por favor. Le comunico con una persona de nuestro equipo que habla español.")
+        conf = meta.get("confidence")
+        if conf is not None and conf < guard.LOW_CONFIDENCE:
+            return self._low_confidence(conf)
         pre = guard.precheck(caller)
         if pre:
             self._rule(pre["rule"], "caller's words matched the rule before the model ran", "handoff" if pre["handoff"] else "fixed reply")
-            self._agent(pre["say"], "rule")
             if pre["handoff"]:
-                self.handoff = {"reason": pre["rule"], "priority": pre["priority"], "to": self.clinic.data["phone_handoff"]}
-                self.outcome, self.done = "handoff", True
+                return self._handoff(pre["rule"], pre["priority"], pre["say"])
+            self._agent(pre["say"], "rule")
             return pre["say"]
+        t0 = time.perf_counter()
         action = self.model.next(self.state, caller, self.n)
+        self._llm_ms = (time.perf_counter() - t0) * 1000
+        self._used_model = True
         self._fields(action.get("fields") or {})
         tool, args = action.get("tool"), action.get("args") or {}
         handler = getattr(self, f"_t_{tool}", None) if tool else None
@@ -80,6 +138,87 @@ class Call:
         say = action.get("say", "")
         self._agent(say)
         return say
+
+    # ---------- handoff, after hours, voice ----------
+    def _handoff(self, reason: str, priority: str, say: str) -> str:
+        d = self.clinic.data
+        to = d["phone_handoff_es"] if reason == "spanish_caller" else d["phone_handoff"]
+        if not self.clinic.is_open():
+            if reason == "emergency":
+                self._rule("after_hours", "the practice is closed", "urgent call sent to the on-call dentist")
+                say = ("That needs to be seen urgently. We're closed right now, so I'm connecting you to our on-call dentist. "
+                       "If the swelling affects your breathing or swallowing, please hang up and call 911.")
+                self.handoff = {"reason": reason, "priority": "urgent", "to": d["phone_oncall"], "after_hours": True}
+                self.outcome, self.done = "handoff", True
+                self._agent(say, "rule", lang=self.lang)
+                return say
+            due = self.clinic.next_open()
+            self._rule("after_hours", "the practice is closed, nobody can take a transfer", "callback at the next opening")
+            self.callback = {"reason": reason, "priority": priority, "due": due.strftime("%Y-%m-%dT%H:%M"),
+                             "phone": self.state["phone"] or self.caller_id}
+            say = (f"La oficina está cerrada ahora. Le llamaremos el {due.day} a las {due.strftime('%H:%M')}." if self.lang == "es" else
+                   f"The office is closed right now, so I can't put you through. Someone will call you back when we open, "
+                   f"{say_time(due.strftime('%Y-%m-%dT%H:%M'))}.")
+            self.outcome, self.done = "callback", True
+            self._agent(say, "rule", lang=self.lang)
+            return say
+        self.handoff = {"reason": reason, "priority": priority, "to": to}
+        self.outcome, self.done = "handoff", True
+        self._agent(say, "rule", lang=self.lang)
+        return say
+
+    def _silence(self) -> str:
+        self.silences += 1
+        if self.silences == 1:
+            return self._agent_text("Are you still there? I can help with appointments, hours or insurance.")
+        self._rule("silence", "no speech on two prompts in a row", "callback")
+        phone = self.state["phone"] or self.caller_id
+        if phone:
+            due = self.clinic.now + timedelta(minutes=15) if self.clinic.is_open() else self.clinic.next_open()
+            self.callback = {"reason": "silence", "priority": "normal", "due": due.strftime("%Y-%m-%dT%H:%M"), "phone": phone}
+            self.outcome = "callback"
+            text = "I can't hear anything, so I'll have someone from the office call you back. Goodbye."
+        else:
+            self.outcome = "no action"
+            text = "I can't hear anything. Please call us back when you can. Goodbye."
+        self.done = True
+        return self._agent_text(text)
+
+    def _low_confidence(self, conf: float) -> str:
+        self.low_conf += 1
+        if self.low_conf == 1:
+            return self._agent_text("Sorry, the line is a bit noisy. Could you say that again?")
+        self._rule("low_confidence", f"speech recognised at {conf:.0%} confidence twice", "offered the keypad")
+        self.state["keypad"] = True
+        return self._agent_text("The line is quite noisy. You can also use your keypad: press 1 to book an appointment, "
+                                "2 for our hours and address, or 0 to speak to the front desk.")
+
+    def _keypad(self, d: str) -> str:
+        self._tool("keypad", {"digits": d}, {"1": "book", "2": "hours and address", "0": "front desk"}.get(d, "unknown key"), ok=d in "120")
+        if d == "1":
+            self.state["mode"] = "book"
+            return self._agent_text("Sure. Is it for a cleaning, a new patient exam, a filling or a whitening consultation?")
+        if d == "2":
+            if self.outcome is None:
+                self.outcome = "answered"
+            text = self.clinic.kb("hours") + " " + self.clinic.kb("location")
+            self._agent(text, "knowledge base")
+            return text
+        if d == "0":
+            return self._handoff("asked_for_person", "normal", "Of course. I'm transferring you to the front desk now.")
+        return self._agent_text("Press 1 to book, 2 for hours and address, or 0 for the front desk.")
+
+    def _barge_in(self, heard):
+        prev = next((e for e in reversed(self.events) if e["who"] == "agent"), None)
+        if not prev:
+            return
+        prev["interrupted"] = True
+        offered = self.state["offered"]
+        if heard is not None and offered and heard < len(offered):
+            m = re.search(rf"[;,.]?\s*option {heard + 1}\b", prev["text"])
+            prev["cut_at"] = m.start() if m else len(prev["text"])
+            self.state["offered"] = offered[:heard]
+            self._rule("barge_in", f"caller cut in after option {heard}", f"options {heard + 1}-{len(offered)} were not heard, so they no longer count")
 
     # ---------- fields ----------
     def _fields(self, f: dict):
@@ -152,7 +291,7 @@ class Call:
         p = s["chosen"]
         who = f", for {s['name']} at {_spell(s['phone'])}" if s["mode"] == "book" else ""
         text = (f"Just to confirm: {self.clinic.service_label(s['service']).lower()} on {say_time(p['start'])} "
-                f"with {self.clinic.provider_name(p['provider'])}{who}. Shall I book that?")
+                f"with {self.clinic.provider_name(p['provider'])}{who}. " + ("Shall I move it?" if s["mode"] == "reschedule" else "Shall I book that?"))
         s["awaiting_confirm"] = True
         self._agent(text, "rule")
         return text
@@ -193,10 +332,36 @@ class Call:
         if not b:
             self._tool("lookup_booking", args, "no upcoming appointment for that number", ok=False)
             return self._agent_text("I can't find an upcoming appointment under that number. Could you give me the number you booked with?")
-        self.state.update({"existing": b, "mode": "reschedule", "service": b["service"], "phone": phone, "name": b["patient"]})
+        cancel = args.get("intent") == "cancel"
+        self.state.update({"existing": b, "mode": "cancel" if cancel else "reschedule", "service": b["service"], "phone": phone, "name": b["patient"]})
         self._tool("lookup_booking", args, f"{b['id']}: {b['service']} on {b['start']}")
+        if cancel:
+            return self._cancel_readback()
         lead = (action.get("say") or "").strip()
         return self._agent_text(f"I see your {self.clinic.service_label(b['service']).lower()} on {say_time(b['start'])}. " + (lead or "When would suit you better?"))
+
+    def _cancel_readback(self) -> str:
+        b = self.state["existing"]
+        text = f"I see your {self.clinic.service_label(b['service']).lower()} on {say_time(b['start'])}. Shall I cancel it?"
+        if self.clinic.hours_until(b) < 24:
+            fee = re.search(r"\$\d+", self.clinic.kb("cancellation"))
+            text += f" Because it's less than 24 hours away, a {fee.group(0) if fee else 'late'} late-cancellation fee may apply."
+        self.state["awaiting_cancel"] = True
+        return self._agent_text(text)
+
+    def _t_cancel(self, args, action, caller):
+        s = self.state
+        if not s["existing"]:
+            return self._agent_text("Sure. What's the phone number on the appointment?")
+        if not (s["awaiting_cancel"] and guard.is_yes(caller)):
+            self._tool("cancel", args, "blocked: the caller has not confirmed", ok=False)
+            self._rule("booking_without_confirmation", "cancel was called before the caller confirmed", "asked to confirm instead")
+            return self._cancel_readback()
+        b = self.clinic.cancel(s["existing"]["id"])
+        self.booking, self.outcome = b, "cancelled"
+        self._tool("cancel", args, f"{b['id']} cancelled in the calendar")
+        lead = (action.get("say") or "").strip()
+        return self._agent_text(f"Done, your appointment on {say_time(b['start'])} is cancelled. " + (lead or "Call us any time to rebook."))
 
     def _t_answer(self, args, action, caller):
         section = args.get("section", "")
@@ -231,13 +396,18 @@ def _spell(phone: str) -> str:
 
 def run_recorded(clinic: Clinic, recording: dict) -> dict:
     model = ReplayModel(recording)
-    call = Call(clinic, model, recording["id"])
+    saved = clinic.now
+    if recording.get("at"):
+        clinic.now = _t(recording["at"])
+    call = Call(clinic, model, recording["id"], caller_id=recording.get("from"))
     for t in recording["turns"]:
         if call.done:
             break
-        call.turn(t["caller"])
+        call.turn(t["caller"], t.get("meta"))
     from .summary import after_call
-    return after_call(call, model)
+    out = after_call(call, model)
+    clinic.now = saved
+    return out
 
 
 def load_recordings(folder: Path = ROOT / "recordings" / "calls") -> list:

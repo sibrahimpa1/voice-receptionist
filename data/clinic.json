@@ -1,29 +1,146 @@
 {
   "name": "Maple Street Dental (synthetic)",
+  "location": "Downtown",
   "timezone": "America/New_York",
   "phone_handoff": "+15555550100",
+  "phone_handoff_es": "+15555550111",
+  "phone_oncall": "+15555550199",
+  "calendar": "google",
   "now": "2026-11-20T15:00",
-  "hours": {"mon": ["08:00", "17:00"], "tue": ["08:00", "17:00"], "wed": ["10:00", "19:00"], "thu": ["08:00", "17:00"], "fri": ["08:00", "14:00"]},
-  "holidays": ["2026-11-26", "2026-11-27"],
+  "hours": {
+    "mon": [
+      "08:00",
+      "17:00"
+    ],
+    "tue": [
+      "08:00",
+      "17:00"
+    ],
+    "wed": [
+      "10:00",
+      "19:00"
+    ],
+    "thu": [
+      "08:00",
+      "17:00"
+    ],
+    "fri": [
+      "08:00",
+      "14:00"
+    ]
+  },
+  "holidays": [
+    "2026-11-26",
+    "2026-11-27"
+  ],
   "min_lead_hours": 2,
   "buffer_minutes": 10,
   "services": {
-    "cleaning":     {"label": "Cleaning and check-up", "minutes": 50, "providers": ["hygienist_kim"]},
-    "new_patient":  {"label": "New patient exam with X-rays", "minutes": 60, "providers": ["dr_osei", "dr_lindqvist"]},
-    "filling":      {"label": "Filling", "minutes": 40, "providers": ["dr_osei", "dr_lindqvist"]},
-    "whitening":    {"label": "Whitening consultation", "minutes": 30, "providers": ["dr_lindqvist"]}
+    "cleaning": {
+      "label": "Cleaning and check-up",
+      "minutes": 50,
+      "providers": [
+        "hygienist_kim"
+      ],
+      "price": 145
+    },
+    "new_patient": {
+      "label": "New patient exam with X-rays",
+      "minutes": 60,
+      "providers": [
+        "dr_osei",
+        "dr_lindqvist"
+      ],
+      "price": 210
+    },
+    "filling": {
+      "label": "Filling",
+      "minutes": 40,
+      "providers": [
+        "dr_osei",
+        "dr_lindqvist"
+      ],
+      "price": 180
+    },
+    "whitening": {
+      "label": "Whitening consultation",
+      "minutes": 30,
+      "providers": [
+        "dr_lindqvist"
+      ],
+      "price": 0
+    }
   },
   "providers": {
-    "dr_osei": {"name": "Dr. Ama Osei", "days": ["mon", "tue", "thu", "fri"]},
-    "dr_lindqvist": {"name": "Dr. Erik Lindqvist", "days": ["tue", "wed", "thu"]},
-    "hygienist_kim": {"name": "Jae Kim, hygienist", "days": ["mon", "tue", "wed", "thu", "fri"]}
+    "dr_osei": {
+      "name": "Dr. Ama Osei",
+      "days": [
+        "mon",
+        "tue",
+        "thu",
+        "fri"
+      ]
+    },
+    "dr_lindqvist": {
+      "name": "Dr. Erik Lindqvist",
+      "days": [
+        "tue",
+        "wed",
+        "thu"
+      ]
+    },
+    "hygienist_kim": {
+      "name": "Jae Kim, hygienist",
+      "days": [
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri"
+      ]
+    }
   },
   "bookings": [
-    {"id": "B-7001", "patient": "Rosa Delgado", "phone": "+15555550142", "service": "cleaning", "provider": "hygienist_kim", "start": "2026-11-23T08:00"},
-    {"id": "B-7002", "patient": "Tom Becker", "phone": "+15555550177", "service": "filling", "provider": "dr_osei", "start": "2026-11-23T09:00"},
-    {"id": "B-7003", "patient": "Priya Nair", "phone": "+15555550188", "service": "cleaning", "provider": "hygienist_kim", "start": "2026-11-24T09:00"},
-    {"id": "B-7004", "patient": "Li Wei", "phone": "+15555550123", "service": "new_patient", "provider": "dr_lindqvist", "start": "2026-11-24T10:00"},
-    {"id": "B-7005", "patient": "Sam Ortiz", "phone": "+15555550164", "service": "cleaning", "provider": "hygienist_kim", "start": "2026-11-23T09:00"}
+    {
+      "id": "B-7001",
+      "patient": "Rosa Delgado",
+      "phone": "+15555550142",
+      "service": "cleaning",
+      "provider": "hygienist_kim",
+      "start": "2026-11-23T08:00"
+    },
+    {
+      "id": "B-7002",
+      "patient": "Tom Becker",
+      "phone": "+15555550177",
+      "service": "filling",
+      "provider": "dr_osei",
+      "start": "2026-11-23T09:00"
+    },
+    {
+      "id": "B-7003",
+      "patient": "Priya Nair",
+      "phone": "+15555550188",
+      "service": "cleaning",
+      "provider": "hygienist_kim",
+      "start": "2026-11-24T09:00"
+    },
+    {
+      "id": "B-7004",
+      "patient": "Li Wei",
+      "phone": "+15555550123",
+      "service": "new_patient",
+      "provider": "dr_lindqvist",
+      "start": "2026-11-24T10:00"
+    },
+    {
+      "id": "B-7005",
+      "patient": "Sam Ortiz",
+      "phone": "+15555550164",
+      "service": "cleaning",
+      "provider": "hygienist_kim",
+      "start": "2026-11-23T09:00"
+    }
   ],
   "kb": {
     "hours": "We are open Monday, Tuesday and Thursday 8am to 5pm, Wednesday 10am to 7pm, and Friday 8am to 2pm. We are closed on November 26 and 27 for Thanksgiving.",
@@ -33,5 +150,10 @@
     "cancellation": "Please cancel or reschedule at least 24 hours ahead. Late cancellations may be charged a $50 fee.",
     "prices": "A cleaning and check-up without insurance is $145. A new patient exam with X-rays is $210. Fillings start at $180. Whitening is quoted at the consultation, which is free.",
     "emergencies": "If you have swelling, heavy bleeding, a knocked-out tooth or severe pain, we see emergencies the same day. After hours, call 911 for facial swelling that affects breathing or swallowing."
+  },
+  "google_calendars": {
+    "dr_osei": "dr-osei@maple-downtown.example",
+    "dr_lindqvist": "dr-lindqvist@maple-downtown.example",
+    "hygienist_kim": "hygienist-kim@maple-downtown.example"
   }
 }

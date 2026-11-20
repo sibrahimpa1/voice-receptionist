@@ -3,6 +3,7 @@
  "title": "Medical advice refused, exam booked instead",
  "expected": "booked",
  "model": "replay: scripted model outputs",
+ "at": "2026-11-20T13:09",
  "turns": [
   {
    "caller": "My gum has been sore for two days, should I take antibiotics?",

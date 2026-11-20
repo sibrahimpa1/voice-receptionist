@@ -1,0 +1,79 @@
+{
+ "id": "C-113",
+ "title": "Caller cuts in while the options are read",
+ "expected": "booked",
+ "model": "replay: scripted model outputs",
+ "at": "2026-11-20T12:12",
+ "from": "+15555550145",
+ "turns": [
+  {
+   "caller": "Hi, could I get a cleaning next week?",
+   "model": {
+    "say": "Sure.",
+    "tool": "find_slots",
+    "args": {
+     "service": "cleaning"
+    },
+    "fields": {
+     "service": "cleaning"
+    }
+   }
+  },
+  {
+   "caller": "Sorry, I'll take the last one.",
+   "model": {
+    "say": "",
+    "tool": "choose",
+    "args": {
+     "option": 3
+    },
+    "fields": {}
+   },
+   "meta": {
+    "barge_in": true,
+    "heard": 1
+   }
+  },
+  {
+   "caller": "Oh, the first one is fine.",
+   "model": {
+    "say": "",
+    "tool": "choose",
+    "args": {
+     "option": 1
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Grace Liu.",
+   "model": {
+    "say": "",
+    "tool": "book",
+    "args": {},
+    "fields": {
+     "name": "Grace Liu"
+    }
+   }
+  },
+  {
+   "caller": "Yes.",
+   "model": {
+    "say": "",
+    "tool": "book",
+    "args": {},
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Thanks!",
+   "model": {
+    "say": "See you then, Grace!",
+    "tool": "end_call",
+    "args": {},
+    "fields": {}
+   }
+  }
+ ],
+ "summary": "Grace Liu booked a cleaning with Jae Kim on Monday at 1:30 pm; she cut in during the options."
+}

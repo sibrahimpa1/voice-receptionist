@@ -13,8 +13,12 @@ DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 STEP = 30  # minutes between candidate start times
 
 
-def load(path: Path = ROOT / "data" / "clinic.json") -> "Clinic":
-    return Clinic(json.loads(path.read_text()))
+LOCATIONS = {"downtown": ROOT / "data" / "clinic.json", "eastside": ROOT / "data" / "eastside.json"}
+
+
+def load(path: Path | str = LOCATIONS["downtown"]) -> "Clinic":
+    path = LOCATIONS.get(path, path) if isinstance(path, str) else path
+    return Clinic(json.loads(Path(path).read_text()))
 
 
 def _t(s: str) -> datetime:
@@ -98,6 +102,31 @@ class Clinic:
             raise ValueError(problem)
         b.update({"previous_start": b["start"], "start": start, "provider": provider, "moved": True})
         return b
+
+    def cancel(self, booking_id: str) -> dict:
+        b = next(x for x in self.bookings if x["id"] == booking_id)
+        b.update({"cancelled": True, "cancelled_at": self.now.strftime("%Y-%m-%dT%H:%M")})
+        return b
+
+    def hours_until(self, booking: dict) -> float:
+        return (_t(booking["start"]) - self.now).total_seconds() / 3600
+
+    # ---------- opening hours ----------
+    def is_open(self, at: datetime | None = None) -> bool:
+        at = at or self.now
+        day = DAYS[at.weekday()]
+        if at.date().isoformat() in self.data["holidays"] or day not in self.data["hours"]:
+            return False
+        o, c = (datetime.strptime(x, "%H:%M").time() for x in self.data["hours"][day])
+        return o <= at.time() < c
+
+    def next_open(self, at: datetime | None = None) -> datetime:
+        t = (at or self.now).replace(second=0, microsecond=0)
+        for _ in range(14 * 96):
+            t += timedelta(minutes=15)
+            if self.is_open(t):
+                return t
+        return t
 
     def find_booking(self, phone: str) -> dict | None:
         upcoming = [b for b in self.bookings if b["phone"] == phone and _t(b["start"]) > self.now and not b.get("cancelled")]

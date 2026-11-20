@@ -1,0 +1,34 @@
+{
+ "id": "C-111",
+ "title": "Caller goes silent: callback queued",
+ "expected": "callback",
+ "model": "replay: scripted model outputs",
+ "at": "2026-11-20T13:58",
+ "from": "+15555550190",
+ "turns": [
+  {
+   "caller": "Hi, um, I was calling about...",
+   "model": {
+    "say": "Sure, what can I help you with?",
+    "tool": null,
+    "args": {},
+    "fields": {}
+   }
+  },
+  {
+   "caller": "",
+   "model": null,
+   "meta": {
+    "silence": true
+   }
+  },
+  {
+   "caller": "",
+   "model": null,
+   "meta": {
+    "silence": true
+   }
+  }
+ ],
+ "summary": "Caller went silent after the greeting; callback queued to the caller ID."
+}

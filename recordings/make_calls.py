@@ -5,7 +5,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent / "calls"
 M = "replay: scripted model outputs"
-T = lambda caller, model=None: {"caller": caller, "model": model}
+T = lambda caller, model=None, **meta: {"caller": caller, "model": model, **({"meta": meta} if meta else {})}
 F = lambda tool=None, args=None, say="", fields=None: {"say": say, "tool": tool, "args": args or {}, "fields": fields or {}}
 
 CALLS = {
@@ -59,7 +59,37 @@ CALLS = {
    T("Hmm, wait, is that with the hygienist?", F("book", say="Booked!")),
    T("Yes, that's fine.", F("book")),
    T("Thanks.", F("end_call", say="See you then, Omar!"))]),
+ "C-111": ("Caller goes silent: callback queued", "callback", [
+   T("Hi, um, I was calling about...", F(None, say="Sure, what can I help you with?")),
+   T("", silence=True),
+   T("", silence=True)]),
+ "C-112": ("Noisy line: the agent offers the keypad", "answered", [
+   T("hi ... wanted ... the ... open", confidence=0.38),
+   T("I said what time ... you ... open", confidence=0.31),
+   T("", digits="2"),
+   T("OK, thanks, bye.", F("end_call", say="You're welcome. Goodbye!"))]),
+ "C-113": ("Caller cuts in while the options are read", "booked", [
+   T("Hi, could I get a cleaning next week?", F("find_slots", {"service": "cleaning"}, "Sure.", {"service": "cleaning"})),
+   T("Sorry, I'll take the last one.", F("choose", {"option": 3}), barge_in=True, heard=1),
+   T("Oh, the first one is fine.", F("choose", {"option": 1})),
+   T("Grace Liu.", F("book", fields={"name": "Grace Liu"})),
+   T("Yes.", F("book")),
+   T("Thanks!", F("end_call", say="See you then, Grace!"))]),
+ "C-114": ("Spanish-speaking caller goes to the bilingual line", "handoff", [
+   T("Hola, buenas tardes, quisiera una cita para una limpieza, por favor.")]),
+ "C-115": ("After hours: knocked-out tooth goes to the on-call dentist", "handoff", [
+   T("Hi, my son fell and knocked out a tooth, what do we do?")]),
+ "C-116": ("Cancellation, read back before it happens", "cancelled", [
+   T("Hi, I need to cancel my appointment on Monday.", F("lookup_booking", {"intent": "cancel"})),
+   T("Yes, please cancel it.", F("cancel", say="Call us any time to rebook.")),
+   T("Thanks, bye.", F("end_call", say="Take care, Rosa. Goodbye!"))]),
 }
+
+# When each call came in (Friday, November 20) and the caller ID Twilio passed on.
+AT = {"C-101": "12:04", "C-102": "12:18", "C-103": "12:26", "C-104": "12:41", "C-105": "12:55", "C-106": "13:09",
+      "C-107": "13:22", "C-108": "13:37", "C-109": "13:48", "C-110": "13:56", "C-111": "13:58", "C-112": "13:41",
+      "C-113": "12:12", "C-114": "13:15", "C-115": "19:40", "C-116": "12:40"}
+FROM = {"C-111": "+15555550190", "C-113": "+15555550145", "C-115": "+15555550193", "C-116": "+15555550142"}
 
 SUMMARIES = json.loads((Path(__file__).parent / "summaries.json").read_text()) if (Path(__file__).parent / "summaries.json").exists() else {}
 
@@ -68,6 +98,7 @@ def main():
     HERE.mkdir(parents=True, exist_ok=True)
     for cid, (title, expected, turns) in CALLS.items():
         (HERE / f"{cid}.json").write_text(json.dumps({"id": cid, "title": title, "expected": expected, "model": M,
+                                                      "at": "2026-11-20T" + AT[cid], **({"from": FROM[cid]} if cid in FROM else {}),
                                                       "turns": turns, "summary": SUMMARIES.get(cid, "")}, indent=1))
 
 

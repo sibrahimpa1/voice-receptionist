@@ -1,0 +1,14 @@
+{
+ "id": "C-114",
+ "title": "Spanish-speaking caller goes to the bilingual line",
+ "expected": "handoff",
+ "model": "replay: scripted model outputs",
+ "at": "2026-11-20T13:15",
+ "turns": [
+  {
+   "caller": "Hola, buenas tardes, quisiera una cita para una limpieza, por favor.",
+   "model": null
+  }
+ ],
+ "summary": "Spanish-speaking caller asking for a cleaning was transferred to the bilingual line."
+}

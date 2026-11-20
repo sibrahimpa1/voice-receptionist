@@ -3,6 +3,7 @@
  "title": "Model invents a whitening price; knowledge base read instead",
  "expected": "answered",
  "model": "replay: scripted model outputs",
+ "at": "2026-11-20T13:22",
  "turns": [
   {
    "caller": "How much is teeth whitening?",

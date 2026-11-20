@@ -3,6 +3,7 @@
  "title": "Invalid phone number caught, then booked",
  "expected": "booked",
  "model": "replay: scripted model outputs",
+ "at": "2026-11-20T13:48",
  "turns": [
   {
    "caller": "I want to book a cleaning in the afternoon.",

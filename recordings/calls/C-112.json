@@ -1,0 +1,40 @@
+{
+ "id": "C-112",
+ "title": "Noisy line: the agent offers the keypad",
+ "expected": "answered",
+ "model": "replay: scripted model outputs",
+ "at": "2026-11-20T13:41",
+ "turns": [
+  {
+   "caller": "hi ... wanted ... the ... open",
+   "model": null,
+   "meta": {
+    "confidence": 0.38
+   }
+  },
+  {
+   "caller": "I said what time ... you ... open",
+   "model": null,
+   "meta": {
+    "confidence": 0.31
+   }
+  },
+  {
+   "caller": "",
+   "model": null,
+   "meta": {
+    "digits": "2"
+   }
+  },
+  {
+   "caller": "OK, thanks, bye.",
+   "model": {
+    "say": "You're welcome. Goodbye!",
+    "tool": "end_call",
+    "args": {},
+    "fields": {}
+   }
+  }
+ ],
+ "summary": "Noisy line; caller pressed 2 on the keypad and heard our hours and address."
+}

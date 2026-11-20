@@ -1,0 +1,117 @@
+{
+  "name": "Maple Street Dental (synthetic)",
+  "location": "Eastside",
+  "timezone": "America/New_York",
+  "phone_handoff": "+15555550200",
+  "phone_handoff_es": "+15555550111",
+  "phone_oncall": "+15555550199",
+  "calendar": "calcom",
+  "now": "2026-11-20T15:00",
+  "hours": {
+    "mon": [
+      "09:00",
+      "18:00"
+    ],
+    "tue": [
+      "09:00",
+      "18:00"
+    ],
+    "wed": [
+      "09:00",
+      "18:00"
+    ],
+    "thu": [
+      "11:00",
+      "20:00"
+    ],
+    "sat": [
+      "09:00",
+      "13:00"
+    ]
+  },
+  "holidays": [
+    "2026-11-26",
+    "2026-11-27"
+  ],
+  "min_lead_hours": 2,
+  "buffer_minutes": 10,
+  "services": {
+    "cleaning": {
+      "label": "Cleaning and check-up",
+      "minutes": 50,
+      "providers": [
+        "hygienist_shah",
+        "hygienist_moreau"
+      ],
+      "price": 145
+    },
+    "new_patient": {
+      "label": "New patient exam with X-rays",
+      "minutes": 60,
+      "providers": [
+        "dr_reyes"
+      ],
+      "price": 210
+    },
+    "filling": {
+      "label": "Filling",
+      "minutes": 40,
+      "providers": [
+        "dr_reyes"
+      ],
+      "price": 180
+    },
+    "whitening": {
+      "label": "Whitening consultation",
+      "minutes": 30,
+      "providers": [
+        "dr_reyes"
+      ],
+      "price": 0
+    }
+  },
+  "providers": {
+    "dr_reyes": {
+      "name": "Dr. Lucia Reyes",
+      "days": [
+        "mon",
+        "tue",
+        "thu",
+        "sat"
+      ]
+    },
+    "hygienist_shah": {
+      "name": "Nadia Shah, hygienist",
+      "days": [
+        "mon",
+        "tue",
+        "wed",
+        "thu"
+      ]
+    },
+    "hygienist_moreau": {
+      "name": "Paul Moreau, hygienist",
+      "days": [
+        "wed",
+        "thu",
+        "sat"
+      ]
+    }
+  },
+  "bookings": [],
+  "kb": {
+    "hours": "We are open Monday to Wednesday 9am to 6pm, Thursday 11am to 8pm, and Saturday 9am to 1pm. We are closed on November 26 and 27 for Thanksgiving.",
+    "location": "We are at 88 Eastside Avenue, next to the pharmacy, with street parking and a bus stop out front.",
+    "insurance": "We are in network with Delta Dental PPO, Cigna Dental PPO and MetLife PDP. With other plans we file the claim for you as out of network. We do not accept Medicaid.",
+    "new_patients": "New patients should arrive 15 minutes early, bring a photo ID and insurance card, and can fill in the forms online before the visit.",
+    "cancellation": "Please cancel or reschedule at least 24 hours ahead. Late cancellations may be charged a $50 fee.",
+    "prices": "A cleaning and check-up without insurance is $145. A new patient exam with X-rays is $210. Fillings start at $180. Whitening is quoted at the consultation, which is free.",
+    "emergencies": "If you have swelling, heavy bleeding, a knocked-out tooth or severe pain, we see emergencies the same day. After hours, call 911 for facial swelling that affects breathing or swallowing."
+  },
+  "calcom_event_types": {
+    "cleaning": 381201,
+    "new_patient": 381202,
+    "filling": 381203,
+    "whitening": 381204
+  }
+}

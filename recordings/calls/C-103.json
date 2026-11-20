@@ -3,6 +3,7 @@
  "title": "Insurance question answered from the knowledge base",
  "expected": "answered",
  "model": "replay: scripted model outputs",
+ "at": "2026-11-20T12:26",
  "turns": [
   {
    "caller": "Do you take Cigna?",

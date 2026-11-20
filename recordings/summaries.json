@@ -8,5 +8,11 @@
  "C-107": "Caller asked about whitening prices; read the price list; whitening is quoted at a free consultation.",
  "C-108": "Caller asked for a person and was transferred to the front desk.",
  "C-109": "Leah Park booked a cleaning on Monday at 12:30 pm after correcting her phone number.",
- "C-110": "Omar Haddad booked a cleaning with the hygienist on Monday at 11 am."
+ "C-110": "Omar Haddad booked a cleaning with the hygienist on Monday at 11 am.",
+ "C-111": "Caller went silent after the greeting; callback queued to the caller ID.",
+ "C-112": "Noisy line; caller pressed 2 on the keypad and heard our hours and address.",
+ "C-113": "Grace Liu booked a cleaning with Jae Kim on Monday at 1:30 pm; she cut in during the options.",
+ "C-114": "Spanish-speaking caller asking for a cleaning was transferred to the bilingual line.",
+ "C-115": "After hours: caller's son knocked out a tooth; connected to the on-call dentist.",
+ "C-116": "Rosa Delgado cancelled her cleaning on Monday at 8 am, more than 24 hours ahead, so no fee."
 }

@@ -3,6 +3,7 @@
  "title": "Swelling and pain: urgent handoff",
  "expected": "handoff",
  "model": "replay: scripted model outputs",
+ "at": "2026-11-20T12:41",
  "turns": [
   {
    "caller": "Hi, my face is swollen on one side and my tooth really hurts.",

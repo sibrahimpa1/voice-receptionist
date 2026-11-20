@@ -3,6 +3,7 @@
  "title": "Model picks a time the calendar never offered",
  "expected": "booked",
  "model": "replay: scripted model outputs",
+ "at": "2026-11-20T12:55",
  "turns": [
   {
    "caller": "I'd like a cleaning, Monday morning if you have it.",

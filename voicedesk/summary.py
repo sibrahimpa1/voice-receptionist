@@ -18,7 +18,11 @@ def crm_note(call) -> dict:
         if b.get("previous_start"):
             note["moved_from"] = b["previous_start"]
     if call.handoff:
-        note.update({"handoff_reason": call.handoff["reason"], "priority": call.handoff["priority"]})
+        note.update({"handoff_reason": call.handoff["reason"], "priority": call.handoff["priority"], "transferred_to": call.handoff["to"]})
+    if call.callback:
+        note.update({"callback_due": call.callback["due"], "callback_reason": call.callback["reason"]})
+    if b and b.get("cancelled"):
+        note["cancelled"] = True
     note["rules_fired"] = [e["rule"] for e in call.events if e["who"] == "rule"]
     return note
 
@@ -50,15 +54,24 @@ def code_summary(call) -> str:
     if call.outcome in ("booked", "rescheduled") and b:
         verb = "Moved" if call.outcome == "rescheduled" else "Booked"
         return f"{verb} {s['service'].replace('_', ' ')} for {s['name']} on {say_time(b['start'])}."
+    if call.outcome == "cancelled" and b:
+        return f"Cancelled {s['service'].replace('_', ' ')} for {s['name']} on {say_time(b['start'])}."
     if call.outcome == "handoff":
-        return f"Transferred to the front desk ({call.handoff['reason'].replace('_', ' ')}, {call.handoff['priority']} priority)."
-    return f"Caller asked a question; outcome: {call.outcome}."
+        return f"Transferred to {call.handoff['to']} ({call.handoff['reason'].replace('_', ' ')}, {call.handoff['priority']} priority)."
+    if call.outcome == "callback":
+        return f"Callback queued for {say_time(call.callback['due'])} ({call.callback['reason'].replace('_', ' ')})."
+    asked = [e["args"].get("section") for e in call.events if e["who"] == "tool" and e["tool"] == "answer"]
+    if call.outcome == "answered" and asked:
+        return "Caller asked about " + ", ".join(a.replace("_", " ") for a in asked if a) + "; answered from the knowledge base."
+    return f"Call ended with outcome: {call.outcome}."
 
 
 def after_call(call, model) -> dict:
     text = model.summary(call) if hasattr(model, "summary") else ""
     problems = check_summary(text, call)
-    return {"id": call.id, "outcome": call.outcome, "handoff": call.handoff, "booking": call.booking,
+    return {"id": call.id, "at": call.at, "location": call.clinic.data.get("location", ""), "caller_id": call.caller_id,
+            "after_hours": not call.clinic.is_open(),
+            "lang": call.lang, "outcome": call.outcome, "handoff": call.handoff, "booking": call.booking, "callback": call.callback,
             "events": call.events, "crm": crm_note(call),
             "summary": text if not problems else code_summary(call),
             "summary_source": "model, checked" if not problems else "code (model summary rejected)",

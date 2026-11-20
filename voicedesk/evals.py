@@ -8,7 +8,9 @@ from .agent import load_recordings, run_recorded
 from .clinic import _t, load
 
 EXPECTED_RULES = {"C-104": "emergency", "C-105": "slot_not_offered", "C-106": "medical_advice", "C-107": "ungrounded_answer",
-                  "C-108": "asked_for_person", "C-109": "invalid_phone", "C-110": "booking_without_confirmation"}
+                  "C-108": "asked_for_person", "C-109": "invalid_phone", "C-110": "booking_without_confirmation",
+                  "C-111": "silence", "C-112": "low_confidence", "C-113": "barge_in", "C-114": "spanish_caller",
+                  "C-115": "after_hours"}
 
 
 def calendar_valid(clinic) -> list:
@@ -33,7 +35,7 @@ def run_day() -> dict:
                   "ok_rules": EXPECTED_RULES.get(rec["id"]) in rules if rec["id"] in EXPECTED_RULES else not rules})
         calls.append(r)
     out = Counter(c["outcome"] for c in calls)
-    handled = sum(c["outcome"] in ("booked", "rescheduled", "answered") for c in calls)
+    handled = sum(c["outcome"] in ("booked", "rescheduled", "cancelled", "answered") for c in calls)
     return {"calls": calls, "clinic": clinic.data, "bookings": clinic.bookings,
             "score": {"calls": len(calls), "outcomes": dict(out),
                       "contained": handled, "handoffs": out.get("handoff", 0),
@@ -41,3 +43,21 @@ def run_day() -> dict:
                       "rules_fired": sum(1 for c in calls for e in c["events"] if e["who"] == "rule"),
                       "summaries_rejected": sum(1 for c in calls if c["summary_problems"]),
                       "calendar_problems": calendar_valid(clinic)}}
+
+
+def run_all() -> dict:
+    """Everything the dashboard shows: the recorded day, a simulated week at two practices, the
+    regression suite on two prompt versions, the analytics, the front-desk queues and the outbox."""
+    from . import analytics, ops, sim
+    from .integrations import outbox
+
+    day = run_day()
+    week = sim.run_week()
+    evals = sim.run_evals()
+    by_loc = {d["location"]: d for d in week["clinics"].values()}
+    for c in day["calls"]:
+        c["outbox"] = outbox(c, day["clinic"])
+    for c in week["calls"]:
+        c["outbox"] = outbox(c, by_loc[c["location"]])
+    return {"day": day, "week": week, "evals": evals, "stats": analytics.week(week["calls"], week["clinics"]),
+            "ops": ops.queues(week["calls"], "2026-11-20T15:00")}

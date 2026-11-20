@@ -3,6 +3,7 @@
  "title": "New patient books a first visit",
  "expected": "booked",
  "model": "replay: scripted model outputs",
+ "at": "2026-11-20T12:04",
  "turns": [
   {
    "caller": "Hi, I'm new to the area and I'd like to book a first visit.",

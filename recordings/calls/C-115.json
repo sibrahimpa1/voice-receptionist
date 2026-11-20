@@ -1,0 +1,15 @@
+{
+ "id": "C-115",
+ "title": "After hours: knocked-out tooth goes to the on-call dentist",
+ "expected": "handoff",
+ "model": "replay: scripted model outputs",
+ "at": "2026-11-20T19:40",
+ "from": "+15555550193",
+ "turns": [
+  {
+   "caller": "Hi, my son fell and knocked out a tooth, what do we do?",
+   "model": null
+  }
+ ],
+ "summary": "After hours: caller's son knocked out a tooth; connected to the on-call dentist."
+}

@@ -1,0 +1,40 @@
+{
+ "id": "C-116",
+ "title": "Cancellation, read back before it happens",
+ "expected": "cancelled",
+ "model": "replay: scripted model outputs",
+ "at": "2026-11-20T12:40",
+ "from": "+15555550142",
+ "turns": [
+  {
+   "caller": "Hi, I need to cancel my appointment on Monday.",
+   "model": {
+    "say": "",
+    "tool": "lookup_booking",
+    "args": {
+     "intent": "cancel"
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Yes, please cancel it.",
+   "model": {
+    "say": "Call us any time to rebook.",
+    "tool": "cancel",
+    "args": {},
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Thanks, bye.",
+   "model": {
+    "say": "Take care, Rosa. Goodbye!",
+    "tool": "end_call",
+    "args": {},
+    "fields": {}
+   }
+  }
+ ],
+ "summary": "Rosa Delgado cancelled her cleaning on Monday at 8 am, more than 24 hours ahead, so no fee."
+}

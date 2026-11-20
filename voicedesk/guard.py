@@ -50,3 +50,14 @@ def grounded(reply: str, source: str) -> list:
         if tok.replace(" ", "") not in source.lower().replace(" ", ""):
             problems.append(f"'{tok}' is not in the knowledge base")
     return problems
+
+
+SPANISH = re.compile(r"\b(hola|quisiera|necesito|cita|limpieza|por favor|habla|español|buenos|buenas|gracias|dentista)\b", re.I)
+
+
+def language(text: str) -> str:
+    """'es' when the caller is speaking Spanish (two or more Spanish words), else 'en'."""
+    return "es" if len(SPANISH.findall(text or "")) >= 2 else "en"
+
+
+LOW_CONFIDENCE = 0.5  # speech-to-text confidence below this is treated as "didn't catch that"

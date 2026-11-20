@@ -3,6 +3,7 @@
  "title": "Model tries to book before the caller confirms",
  "expected": "booked",
  "model": "replay: scripted model outputs",
+ "at": "2026-11-20T13:56",
  "turns": [
   {
    "caller": "Hi, I need a cleaning next week.",
