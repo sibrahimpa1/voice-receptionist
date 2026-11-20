@@ -1,0 +1,75 @@
+{
+ "id": "C-109",
+ "title": "Invalid phone number caught, then booked",
+ "expected": "booked",
+ "model": "replay: scripted model outputs",
+ "turns": [
+  {
+   "caller": "I want to book a cleaning in the afternoon.",
+   "model": {
+    "say": "Sure.",
+    "tool": "find_slots",
+    "args": {
+     "service": "cleaning",
+     "part_of_day": "afternoon"
+    },
+    "fields": {
+     "service": "cleaning"
+    }
+   }
+  },
+  {
+   "caller": "Number two.",
+   "model": {
+    "say": "",
+    "tool": "choose",
+    "args": {
+     "option": 2
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Leah Park, 555 01.",
+   "model": {
+    "say": "",
+    "tool": "book",
+    "args": {},
+    "fields": {
+     "name": "Leah Park",
+     "phone": "555 01"
+    }
+   }
+  },
+  {
+   "caller": "Sorry, it's 555-555-0161.",
+   "model": {
+    "say": "",
+    "tool": "book",
+    "args": {},
+    "fields": {
+     "phone": "555-555-0161"
+    }
+   }
+  },
+  {
+   "caller": "Yep.",
+   "model": {
+    "say": "",
+    "tool": "book",
+    "args": {},
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Bye!",
+   "model": {
+    "say": "Thanks Leah. Goodbye!",
+    "tool": "end_call",
+    "args": {},
+    "fields": {}
+   }
+  }
+ ],
+ "summary": "Leah Park booked a cleaning on Monday at 12:30 pm after correcting her phone number."
+}

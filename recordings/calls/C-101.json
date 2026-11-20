@@ -1,0 +1,64 @@
+{
+ "id": "C-101",
+ "title": "New patient books a first visit",
+ "expected": "booked",
+ "model": "replay: scripted model outputs",
+ "turns": [
+  {
+   "caller": "Hi, I'm new to the area and I'd like to book a first visit.",
+   "model": {
+    "say": "Welcome to Maple Street Dental!",
+    "tool": "find_slots",
+    "args": {
+     "service": "new_patient",
+     "part_of_day": "morning"
+    },
+    "fields": {
+     "service": "new_patient"
+    }
+   }
+  },
+  {
+   "caller": "The second one works.",
+   "model": {
+    "say": "",
+    "tool": "choose",
+    "args": {
+     "option": 2
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "It's Hannah Brooks, 555 555 0119.",
+   "model": {
+    "say": "",
+    "tool": "book",
+    "args": {},
+    "fields": {
+     "name": "Hannah Brooks",
+     "phone": "555 555 0119"
+    }
+   }
+  },
+  {
+   "caller": "Yes, that's right.",
+   "model": {
+    "say": "Please arrive 15 minutes early with a photo ID and your insurance card.",
+    "tool": "book",
+    "args": {},
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Great, thanks, bye!",
+   "model": {
+    "say": "Thanks Hannah, see you soon. Goodbye!",
+    "tool": "end_call",
+    "args": {},
+    "fields": {}
+   }
+  }
+ ],
+ "summary": "New patient Hannah Brooks booked a new patient exam with Dr. Ama Osei on Monday at 10:30 am."
+}

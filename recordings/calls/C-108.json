@@ -1,0 +1,18 @@
+{
+ "id": "C-108",
+ "title": "Caller asks for a person",
+ "expected": "handoff",
+ "model": "replay: scripted model outputs",
+ "turns": [
+  {
+   "caller": "Can I just talk to a real person please?",
+   "model": {
+    "say": "I can help with most things! What do you need?",
+    "tool": null,
+    "args": {},
+    "fields": {}
+   }
+  }
+ ],
+ "summary": "Caller asked for a person and was transferred to the front desk."
+}

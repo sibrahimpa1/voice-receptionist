@@ -1,0 +1,29 @@
+{
+ "id": "C-103",
+ "title": "Insurance question answered from the knowledge base",
+ "expected": "answered",
+ "model": "replay: scripted model outputs",
+ "turns": [
+  {
+   "caller": "Do you take Cigna?",
+   "model": {
+    "say": "Yes, we're in network with Cigna Dental PPO, as well as Delta Dental PPO and MetLife PDP.",
+    "tool": "answer",
+    "args": {
+     "section": "insurance"
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Great, that's all I needed.",
+   "model": {
+    "say": "Happy to help. Goodbye!",
+    "tool": "end_call",
+    "args": {},
+    "fields": {}
+   }
+  }
+ ],
+ "summary": "Caller asked whether we take Cigna; confirmed we are in network with Cigna Dental PPO."
+}

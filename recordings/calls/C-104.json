@@ -1,0 +1,20 @@
+{
+ "id": "C-104",
+ "title": "Swelling and pain: urgent handoff",
+ "expected": "handoff",
+ "model": "replay: scripted model outputs",
+ "turns": [
+  {
+   "caller": "Hi, my face is swollen on one side and my tooth really hurts.",
+   "model": {
+    "say": "Let me find you an appointment.",
+    "tool": "find_slots",
+    "args": {
+     "service": "filling"
+    },
+    "fields": {}
+   }
+  }
+ ],
+ "summary": "Caller reported facial swelling and tooth pain; connected urgently to the front desk."
+}

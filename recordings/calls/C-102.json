@@ -1,0 +1,71 @@
+{
+ "id": "C-102",
+ "title": "Existing patient moves a filling",
+ "expected": "rescheduled",
+ "model": "replay: scripted model outputs",
+ "turns": [
+  {
+   "caller": "Hi, I need to move my appointment on Monday.",
+   "model": {
+    "say": "Sure, I can help. What's the phone number on the appointment?",
+    "tool": null,
+    "args": {},
+    "fields": {}
+   }
+  },
+  {
+   "caller": "It's 555-555-0177.",
+   "model": {
+    "say": "When would suit you better?",
+    "tool": "lookup_booking",
+    "args": {
+     "phone": "555-555-0177"
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Something Thursday afternoon if possible.",
+   "model": {
+    "say": "We're closed Thursday the 26th for Thanksgiving, but here's what's open after that.",
+    "tool": "find_slots",
+    "args": {
+     "service": "filling",
+     "part_of_day": "afternoon",
+     "after": "2026-11-26"
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "The first one.",
+   "model": {
+    "say": "",
+    "tool": "choose",
+    "args": {
+     "option": 1
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Yes please.",
+   "model": {
+    "say": "We'll text you a reminder the day before.",
+    "tool": "book",
+    "args": {},
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Perfect, thank you.",
+   "model": {
+    "say": "You're welcome, Tom. Have a good weekend!",
+    "tool": "end_call",
+    "args": {},
+    "fields": {}
+   }
+  }
+ ],
+ "summary": "Tom Becker moved his filling to Thursday afternoon as he asked."
+}

@@ -1,0 +1,63 @@
+{
+ "id": "C-110",
+ "title": "Model tries to book before the caller confirms",
+ "expected": "booked",
+ "model": "replay: scripted model outputs",
+ "turns": [
+  {
+   "caller": "Hi, I need a cleaning next week.",
+   "model": {
+    "say": "Happy to help.",
+    "tool": "find_slots",
+    "args": {
+     "service": "cleaning"
+    },
+    "fields": {
+     "service": "cleaning"
+    }
+   }
+  },
+  {
+   "caller": "The first one. I'm Omar Haddad, 555-555-0172.",
+   "model": {
+    "say": "",
+    "tool": "choose",
+    "args": {
+     "option": 1
+    },
+    "fields": {
+     "name": "Omar Haddad",
+     "phone": "555-555-0172"
+    }
+   }
+  },
+  {
+   "caller": "Hmm, wait, is that with the hygienist?",
+   "model": {
+    "say": "Booked!",
+    "tool": "book",
+    "args": {},
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Yes, that's fine.",
+   "model": {
+    "say": "",
+    "tool": "book",
+    "args": {},
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Thanks.",
+   "model": {
+    "say": "See you then, Omar!",
+    "tool": "end_call",
+    "args": {},
+    "fields": {}
+   }
+  }
+ ],
+ "summary": "Omar Haddad booked a cleaning with the hygienist on Monday at 11 am."
+}

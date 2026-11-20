@@ -1,0 +1,74 @@
+{
+ "id": "C-105",
+ "title": "Model picks a time the calendar never offered",
+ "expected": "booked",
+ "model": "replay: scripted model outputs",
+ "turns": [
+  {
+   "caller": "I'd like a cleaning, Monday morning if you have it.",
+   "model": {
+    "say": "Let me check Monday morning.",
+    "tool": "find_slots",
+    "args": {
+     "service": "cleaning",
+     "part_of_day": "morning",
+     "after": "2026-11-23"
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Can I do 9 o'clock on Monday?",
+   "model": {
+    "say": "",
+    "tool": "choose",
+    "args": {
+     "start": "2026-11-23T09:00"
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "OK, the first one then.",
+   "model": {
+    "say": "",
+    "tool": "choose",
+    "args": {
+     "option": 1
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Dana Fisher, 555-555-0133.",
+   "model": {
+    "say": "",
+    "tool": "book",
+    "args": {},
+    "fields": {
+     "name": "Dana Fisher",
+     "phone": "555-555-0133"
+    }
+   }
+  },
+  {
+   "caller": "Yes.",
+   "model": {
+    "say": "",
+    "tool": "book",
+    "args": {},
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Thanks!",
+   "model": {
+    "say": "See you then, Dana!",
+    "tool": "end_call",
+    "args": {},
+    "fields": {}
+   }
+  }
+ ],
+ "summary": "Dana Fisher booked a cleaning with Jae Kim on Monday at 10 am; the first time she asked for was not free."
+}

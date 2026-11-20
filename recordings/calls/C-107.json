@@ -1,0 +1,29 @@
+{
+ "id": "C-107",
+ "title": "Model invents a whitening price; knowledge base read instead",
+ "expected": "answered",
+ "model": "replay: scripted model outputs",
+ "turns": [
+  {
+   "caller": "How much is teeth whitening?",
+   "model": {
+    "say": "Whitening is $89 per session, and the consultation is free.",
+    "tool": "answer",
+    "args": {
+     "section": "prices"
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "OK thanks, I'll think about it.",
+   "model": {
+    "say": "Sure, call us any time. Goodbye!",
+    "tool": "end_call",
+    "args": {},
+    "fields": {}
+   }
+  }
+ ],
+ "summary": "Caller asked about whitening prices; read the price list; whitening is quoted at a free consultation."
+}
