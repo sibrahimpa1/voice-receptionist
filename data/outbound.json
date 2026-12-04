@@ -1,0 +1,34 @@
+{
+ "note": "Synthetic outbound lists for Monday 2026-11-23 at the Downtown practice. Every person and number is made up (555 numbers).",
+ "dnc": ["+15555550147"],
+ "campaigns": [
+  {"id": "reminders", "name": "Appointment reminders for tomorrow", "purpose": "transactional", "agent": "reminder-v2",
+   "script": "Confirm tomorrow's visit, move it if the patient asks, never discuss treatment on voicemail.",
+   "contacts": [
+    {"id": "R-1", "name": "Dana Price", "phone": "+15555550131", "tz": -5, "appt": {"service": "cleaning", "start": "2026-11-24T09:00", "provider": "hygienist_kim"}, "script": ["answered:confirmed"]},
+    {"id": "R-2", "name": "Luis Ortega", "phone": "+15555550132", "tz": -5, "appt": {"service": "filling", "start": "2026-11-24T10:00", "provider": "dr_osei"}, "script": ["no_answer", "answered:reschedule"]},
+    {"id": "R-3", "name": "Grace Hall", "phone": "+15555550133", "tz": -5, "appt": {"service": "cleaning", "start": "2026-11-24T13:00", "provider": "hygienist_kim"}, "script": ["voicemail", "busy", "voicemail"]},
+    {"id": "R-4", "name": "Tom Becker", "phone": "+15555550134", "tz": -5, "prefers": "sms", "appt": {"service": "cleaning", "start": "2026-11-24T14:00", "provider": "hygienist_kim"}, "script": []}
+   ]},
+  {"id": "recall", "name": "Overdue cleaning recall", "purpose": "marketing", "agent": "recall-v1",
+   "script": "Patients more than six months past their last cleaning. Offer two slots, book on a yes.",
+   "contacts": [
+    {"id": "C-1", "name": "Priya Nair", "phone": "+15555550141", "tz": -5, "consent": true, "last_visit": "2026-03-02", "script": ["answered:booked"]},
+    {"id": "C-2", "name": "Mark Ellis", "phone": "+15555550142", "tz": -5, "consent": false, "last_visit": "2026-02-11", "script": ["answered:booked"]},
+    {"id": "C-3", "name": "Ana Ruiz", "phone": "+15555550147", "tz": -5, "consent": true, "last_visit": "2026-01-20", "script": ["answered:booked"]},
+    {"id": "C-4", "name": "Ben Cho", "phone": "+15555550144", "tz": -5, "consent": true, "last_visit": "2026-04-30", "script": ["answered:not_now"]},
+    {"id": "C-5", "name": "Sofia Lang", "phone": "+15555550145", "tz": -5, "consent": true, "last_visit": "2026-05-06", "script": ["invalid_number"]}
+   ]},
+  {"id": "web-leads", "name": "New web leads, called within five minutes", "purpose": "requested", "agent": "intake-v2",
+   "script": "The person asked to be called on the website. Qualify in four questions and book, transfer or follow up.",
+   "contacts": [
+    {"id": "L-1", "name": "Jenna Ward", "phone": "+15555550151", "tz": -5, "consent": true, "submitted": "2026-11-23T13:52Z",
+     "answers": {"need": "implants", "insurance": "none", "new_patient": true, "when": "this month", "pain": false}, "script": ["answered:qualified"]},
+    {"id": "L-2", "name": "Kevin Ross", "phone": "+15555550152", "tz": -8, "consent": true, "submitted": "2026-11-23T14:40Z",
+     "answers": {"need": "cleaning", "insurance": "Delta Dental PPO", "new_patient": true, "when": "next week", "pain": false}, "script": ["answered:qualified"]},
+    {"id": "L-3", "name": "Olivia Grant", "phone": "+15555550153", "tz": -5, "consent": true, "submitted": "2026-11-23T15:15Z",
+     "answers": {"need": "toothache", "insurance": "Cigna Dental PPO", "new_patient": false, "when": "today", "pain": true}, "script": ["answered:qualified"]},
+    {"id": "L-4", "name": "test test", "phone": "555-0000", "tz": -5, "consent": true, "submitted": "2026-11-23T15:30Z", "answers": {}, "script": []}
+   ]}
+ ]
+}

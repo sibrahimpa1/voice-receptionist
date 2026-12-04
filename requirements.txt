@@ -1,0 +1,6 @@
+# The agent, the demo and the evals need only the standard library.
+pytest>=7
+# The operations API and the live phone line:
+fastapi<0.130
+httpx<0.29
+uvicorn<0.40

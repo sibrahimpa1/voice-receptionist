@@ -32,6 +32,26 @@ def _slim(c: dict, source: str) -> dict:
     return {**{k: c.get(k) for k in keep}, "source": source}
 
 
+def svc_payload(evals: dict) -> dict:
+    """The operations service after the demo Monday (fake clock: the same on every build)."""
+    from . import providers as PV
+    from .platform.logs import RECENT
+    from .service import demo_run
+
+    RECENT.clear()
+    svc = demo_run(evals=evals)
+    snap = svc.snapshot()
+    snap["logs"] = [{k: v for k, v in line.items() if k != "ts"} for line in list(RECENT)[-80:]]
+    smp = PV.samples()
+    snap["samples"] = {
+        "twilio": {"raw": smp["twilio"].decode(), "header": "X-Twilio-Signature", "event": PV.normalize("twilio", smp["twilio"])[0]},
+        "vapi": {"raw": smp["vapi_tool"].decode(), "header": "x-vapi-secret", "event": PV.normalize("vapi", smp["vapi_tool"])[0]},
+        "retell": {"raw": smp["retell"].decode(), "header": "x-retell-signature", "event": PV.normalize("retell", smp["retell"])[0]}}
+    snap["dial"] = {p: PV.dial_request(p, "+15555550131", "+15555550100", "reminder-v2", "R-1:1") for p in ("twilio", "vapi", "retell")}
+    snap["campaign_defs"] = {c["id"]: {"script": c["script"], "purpose": c["purpose"]} for c in __import__("voicedesk.outbound", fromlist=["load"]).load()["campaigns"]}
+    return snap
+
+
 def build(data: dict, out: Path) -> Path:
     day, week = data["day"], data["week"]
     audio_index = ROOT / "recordings" / "audio" / "index.json"
@@ -45,6 +65,7 @@ def build(data: dict, out: Path) -> Path:
         "evals": data["evals"], "clinics": {d["location"]: d for d in week["clinics"].values()},
         "calendars": {"recorded": {"Downtown": day["bookings"]}, "simulated": {week["clinics"][k]["location"]: v for k, v in week["bookings"].items()}},
     }
+    payload["svc"] = svc_payload(data["evals"])
     for d in payload["clinics"].values():
         d.pop("bookings", None)
     html = TEMPLATE.replace("/*__DATA__*/null", json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))
@@ -59,7 +80,7 @@ def build(data: dict, out: Path) -> Path:
 
 TEMPLATE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Voice receptionist</title>
+<title>Switchboard: AI voice agent for inbound and outbound calls</title>
 <style>
 :root{--bg:#f3f2ee;--panel:#fff;--surface:#fafaf8;--ink:#0b0b0b;--ink2:#52514e;--muted:#8a877e;--line:#e6e3db;--side:#0f1716;--side-ink:#d6dedc;--side-muted:#86918f;
 --accent:#0f766e;--accent-soft:#e2f2ef;--s1:#2a78d6;--s2:#eb6834;--s3:#1baf7a;--s4:#eda100;--s5:#c2459c;--s7:#6250d6;--crit:#d03b3b;--good:#0ca30c;--code:#f4f3ef;--track:#ecebe6;--caller:#eef3fb;--agent:#f4f3ef;--heat:15,118,110}
@@ -114,7 +135,7 @@ input[type=search],select{border:1px solid var(--line);background:var(--panel);c
 @media (max-width:1100px){.g6{grid-template-columns:repeat(3,1fr)}}
 @media (max-width:900px){.app{grid-template-columns:1fr}aside{position:static;height:auto}.g6,.g4{grid-template-columns:repeat(2,1fr)}.g3,.g2,.g21,.g12,.split{grid-template-columns:1fr}main{padding:16px}.msg{max-width:94%}.hide-s{display:none}.bar{grid-template-columns:120px minmax(0,1fr) 32px}}
 </style></head><body>
-<div class="app"><aside><div class="logo"><i>☎</i>Voice receptionist</div><div class="site">Maple Street Dental · 2 practices</div><nav class="nav" id="nav"></nav>
+<div class="app"><aside><div class="logo"><i>☎</i>Switchboard</div><div class="site">Maple Street Dental · 2 practices</div><nav class="nav" id="nav"></nav>
 <div class="demo">Demo on synthetic data. A made-up practice with two locations, recorded calls with synthetic voices, and a week of simulated callers. The calendar, rules, checks and API payloads are real code.</div></aside>
 <main id="app"></main></div><div class="tip" id="tip"></div>
 <script>
@@ -132,9 +153,11 @@ const tip=document.getElementById("tip");
 function bindTips(){document.querySelectorAll("[data-tip]").forEach(el=>{el.addEventListener("mousemove",e=>{tip.innerHTML=el.getAttribute("data-tip");tip.style.display="block";tip.style.left=Math.min(e.clientX+14,innerWidth-310)+"px";tip.style.top=(e.clientY+14)+"px"});el.addEventListener("mouseleave",()=>tip.style.display="none")})}
 function head(t,l,extra=""){return `<div class="top"><div><h1>${t}</h1><p class="lede">${l}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">${extra}<button class="btn" onclick="flip()">◐ Theme</button></div></div>`}
 const NAV=[["Front desk",[["overview","Overview"],["calls","Calls",C.length],["calendar","Calendar"],["ops","Operations",D.ops.callbacks.filter(x=>x.status!=="done").length+D.ops.qa.filter(x=>x.status==="to review").length]]],
+ ["Outbound",[["outbound","Campaigns"],["leads","Web leads"]]],
  ["Quality",[["evals","Evals: prompt v1 vs v2"],["voice","Voice pipeline"],["rules","Rules and guardrails"]]],
- ["Setup",[["integrations","Integrations"],["kb","Knowledge base"],["line","Phone line"]]]];
-function nav(v){document.getElementById("nav").innerHTML=NAV.map(([g,items])=>`<div class="grp">${g}</div>`+items.map(([k,l,n])=>`<a href="#${k}" class="${v===k||(v==="call"&&k==="calls")?"on":""}">${l}${n?`<b>${n}</b>`:""}</a>`).join("")).join("")}
+ ["Setup",[["integrations","Integrations"],["platforms","Twilio, Vapi, Retell"],["kb","Knowledge base"],["line","Phone line"]]],
+ ["Admin",[["system","Jobs, audit, roles",D.svc.job_counts.dead||""]]]];
+function nav(v){document.getElementById("nav").innerHTML=NAV.map(([g,items])=>`<div class="grp">${g}</div>`+items.map(([k,l,n])=>`<a href="#${k}" class="${v===k||(v==="call"&&k==="calls")||(v==="out"&&k==="outbound")?"on":""}">${l}${n?`<b>${n}</b>`:""}</a>`).join("")).join("")}
 
 /* ---------- charts ---------- */
 function donut(counts,size=150){const keys=Object.keys(OC).filter(k=>counts[k]);const tot=keys.reduce((a,k)=>a+counts[k],0);let a0=-Math.PI/2,segs="";const R=size*.42,r=size*.27,cx=size/2,cy=size/2;
@@ -325,11 +348,68 @@ VOICEDESK_LIVE=1 uvicorn voicedesk.live:app --port 8000
 &lt;/Response&gt;</pre><h3>Spanish caller</h3><pre>&lt;Say voice="Polly.Lupe" language="es-US"&gt;Un momento, por favor. …&lt;/Say&gt;
 &lt;Dial&gt;${esc(CL.Downtown.phone_handoff_es)}&lt;/Dial&gt;</pre></div></div>`}
 
+
+/* ---------- outbound, platforms, admin ---------- */
+const SV=D.svc;const U=u=>(SV.users[u]||{name:u}).name;
+const ost=s=>{const m={done:"st-done",skipped:"st-sch",failed:"st-due",unreached:"st-rev","handed off":"st-rev",retrying:"st-sch",scheduled:"st-sch",running:"st-done",approved:"st-done",draft:"st-sch",dropped:"st-sch",dead:"st-due",queued:"st-sch"};return `<span class="status ${m[s]||"st-done"}">${esc(s)}</span>`};
+const CAMPN={reminders:"Reminders",recall:"Recall","web-leads":"Web leads"};
+function outbound(){
+  const cs=SV.contacts,camps=SV.campaigns;const n=f=>cs.filter(f).length;
+  const tiles=`<div class="grid g4 mb"><div class="card kpi"><div class="v">${n(c=>c.attempts.length)}</div><div class="l">people called</div><div class="s">${cs.reduce((a,c)=>a+c.attempts.length,0)} dials in all</div></div>
+   <div class="card kpi"><div class="v">${n(c=>/^(booked|moved|confirmed)/.test(c.outcome||""))}</div><div class="l">booked, moved or confirmed</div><div class="s">read back before every change</div></div>
+   <div class="card kpi"><div class="v">${n(c=>c._status==="skipped")}</div><div class="l">blocked before dialling</div><div class="s">consent, do-not-call, bad number, text preferred</div></div>
+   <div class="card kpi"><div class="v">${n(c=>c._status==="handed off")}</div><div class="l">handed to a person</div><div class="s">warm transfer with the answers</div></div></div>`;
+  const camp=camps.map(c=>`<div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">${esc(c.name)}</h2>${ost(c._status)}</div>
+   <p class="note" style="margin:6px 0">${esc(c.script)}</p><div class="note">Purpose: <b>${esc(c.purpose)}</b> · agent <span class="mono">${esc(c.agent)}</span> · approved by ${esc(U(c.approved_by))} · started by ${esc(U(c.started_by))}</div></div>`).join("");
+  const rows=cs.map(c=>`<tr class="click" onclick="location.hash='out/${c.id}'"><td class="mono">${c.id}</td><td><b>${esc(c.name)}</b><div class="note mono">${esc(c.phone)} · UTC${c.tz}</div></td><td>${esc(CAMPN[c.campaign])}</td>
+   <td>${c.attempts.map(a=>`<span class="chip" title="${esc(a.result)}">${esc(a.local.split(" ")[1])} ${a.result==="answered"?"✓":a.result==="voicemail"?"vm":a.result==="number not in service"?"✕":"–"}</span>`).join(" ")||'<span class="note">none</span>'}</td>
+   <td>${esc(c.outcome||"")}</td><td>${ost(c._status)}</td></tr>`).join("");
+  return head("Outbound calls","Reminders, recall and speed-to-lead callbacks. Code checks every number before it rings: the calling window in the callee's own timezone, the do-not-call list, consent for marketing calls, and at most three attempts four hours apart. Every call opens by saying it is an automated assistant.")+tiles+
+  `<div class="grid g3 mb">${camp}</div><div class="card" style="padding:4px 8px"><table><thead><tr><th>Who</th><th>Person</th><th>Campaign</th><th>Attempts (local time)</th><th>Outcome</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`}
+function out(id){const c=SV.contacts.find(x=>x.id===id);if(!c)return "<p>Unknown contact.</p>";
+  const att=c.attempts.map(a=>`<tr><td>${a.n}</td><td>${esc(a.local)}<div class="note mono">${esc(a.at)}</div></td><td>${esc(a.provider)}</td><td>${esc(a.result)}${a.voicemail?`<div class="note">Voicemail: “${esc(a.voicemail)}”</div>`:""}</td></tr>`).join("");
+  const tr=(c.transcript||[]).map(m=>`<div class="msg ${m.who}"><div class="who">${m.who==="agent"?"Agent":"Caller"}</div>${esc(m.text)}</div>`).join("");
+  const q=c.qualify?`<div class="card mb"><h2>Qualification · ${c.qualify.score} points</h2>${c.qualify.reasons.map(r=>`<div class="note">${esc(r)}</div>`).join("")}<p class="note">Route: <b>${esc(c.qualify.route.replace(/_/g," "))}</b></p></div>`:"";
+  const refs=c.refs?Object.entries(c.refs).map(([k,v])=>`<div class="note"><span class="mono">${esc(k)}</span> → ${esc(v)}</div>`).join(""):"";
+  const hist=SV.audit.filter(a=>a.target==="contact:"+id).map(a=>`<div class="note">${esc(a.action)}: ${esc(JSON.stringify(a.detail))}</div>`).join("");
+  return `<p class="note"><a href="#outbound">← Outbound</a></p>`+head(esc(c.name),`${esc(CAMPN[c.campaign])} · ${esc(c.phone)} (UTC${c.tz}) · ${esc(c.outcome||"")} ${ost(c._status)}`)+
+  `<div class="grid g21"><div>${tr?`<div class="card mb"><h2>The call</h2><div style="display:flex;flex-direction:column;gap:8px">${tr}</div></div>`:""}
+   <div class="card" style="padding:4px 8px"><h2 style="margin:10px 8px">Attempts</h2><table><thead><tr><th>#</th><th>When (callee's time)</th><th>Platform</th><th>Result</th></tr></thead><tbody>${att||'<tr><td colspan="4" class="note">Not dialled.</td></tr>'}</tbody></table></div></div>
+   <div>${q}${c.submitted?`<div class="card mb"><h2>Speed to lead</h2><div class="kpi"><div class="v">${c.speed_minutes} min</div><div class="l">form to first ring</div><div class="s">${c.waited?"waited for the calling window to open":"inside the five-minute target"}</div></div></div>`:""}
+   ${refs?`<div class="card mb"><h2>After the call</h2>${refs}<p class="note">Each request is keyed by the call, so a retry never repeats it.</p></div>`:""}${hist?`<div class="card"><h2>Audit</h2>${hist}</div>`:""}</div></div>`}
+function leads(){const L=SV.contacts.filter(c=>c.campaign==="web-leads");
+  return head("Web leads","A person fills in the website form and gets a call within minutes, inside the calling window. Four questions, scored in code: pain goes to the front desk at once, high-value treatment to the treatment coordinator, routine care is booked on the call.")+
+  `<div class="grid g4">${L.map(c=>`<div class="card click" onclick="location.hash='out/${c.id}'"><div style="display:flex;justify-content:space-between"><b>${esc(c.name)}</b>${ost(c._status)}</div>
+  <div class="kpi" style="margin:10px 0"><div class="v">${c.speed_minutes==null?"–":c.speed_minutes+" min"}</div><div class="l">form to first ring</div><div class="s">${c.waited?"waited for 09:00 in the lead's timezone":c.speed_minutes!=null?"inside the five-minute target":"not called"}</div></div>
+  ${c.qualify?`<div class="note">Score ${c.qualify.score} · ${esc(c.qualify.route.replace(/_/g," "))}</div>`:""}<div class="note">${esc(c.outcome||"")}</div></div>`).join("")}</div>`}
+function platforms(){const S=SV.samples;
+  const card=(p,nm)=>`<div class="card"><h2>${nm}</h2><div class="note">Signed with <span class="mono">${esc(S[p].header)}</span></div><h3>What ${nm} posts</h3><pre>${esc(p==="twilio"?S[p].raw.replace(/&/g,"\\n&"):JSON.stringify(JSON.parse(S[p].raw),null,2))}</pre>
+   <h3>What the agent sees</h3><pre>${esc(JSON.stringify(Object.fromEntries(Object.entries(S[p].event).filter(([k,v])=>v!=null)),null,2))}</pre><h3>Starting an outbound call</h3><pre>${esc(SV.dial[p].method+" "+SV.dial[p].url+"\\n"+JSON.stringify(SV.dial[p].body,null,2))}</pre></div>`;
+  const ev=SV.events.map(e=>`<tr><td class="mono">${e.id}</td><td>${esc(e.provider)}</td><td>${esc(e.kind)}</td><td>${esc(e.text||e.tool||e.status||"")}</td></tr>`).join("");
+  return head("One agent, three voice platforms","Twilio, Vapi and Retell each post call events in their own shape and sign them their own way. The adapter checks the signature and turns every event into one shape, so the turn engine, the rules and the evals never know which platform carried the call. Switching platform is one setting.")+
+  `<div class="grid g3 mb">${card("twilio","Twilio")}${card("vapi","Vapi")}${card("retell","Retell")}</div><div class="card" style="padding:4px 8px"><h2 style="margin:10px 8px">Events received in the demo</h2><table><thead><tr><th>#</th><th>Platform</th><th>Kind</th><th>Content</th></tr></thead><tbody>${ev}</tbody></table>
+  <p class="note" style="margin:6px 8px">A Twilio event with a forged signature was refused and written to the audit log.</p></div>`}
+function system(){const J=SV.jobs,A=SV.audit;
+  const jobs=J.map(j=>`<tr><td class="mono">${j.id}</td><td>${esc(j.kind)}</td><td>${ost(j.status)}</td><td class="num">${j.attempts}</td><td class="note" style="white-space:nowrap">${esc(j.payload.contact?j.payload.contact+" · try "+j.payload.attempt:j.payload.call||j.payload.key||"")}</td><td class="note" style="word-break:break-word">${esc(j.last_error||"")}</td></tr>`).join("");
+  const aud=A.map(a=>`<tr><td>${esc(a.actor)}</td><td class="note">${esc(a.role||"")}</td><td>${esc(a.action)}</td><td class="note mono">${esc(a.target||"")}</td><td class="note">${esc(JSON.stringify(a.detail))}</td></tr>`).join("");
+  const roles=SV.roles.roles,mx=Object.entries(SV.roles.actions).map(([p,v])=>`<tr><td class="mono">${esc(p)}</td>${v.map(x=>`<td>${x?"✓":""}</td>`).join("")}</tr>`).join("");
+  const integ=SV.integrations.map(i=>`<tr><td><b>${esc(i.name)}</b>${i.active?' <span class="chip">active</span>':""}</td><td>${esc(i.mode)}</td><td class="num">${i.calls}</td><td class="note">${esc(i.needs.join(", "))}</td></tr>`).join("");
+  const sets=Object.entries(SV.settings).map(([k,v])=>`<tr><td class="mono">${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
+  const logs=SV.logs.map(l=>{const {level,logger,msg,...r}=l;return `<div class="mono note">${esc(level)} ${esc(logger)} ${esc(msg)} ${esc(JSON.stringify(r))}</div>`}).join("");
+  const kp=(v,l,s)=>`<div class="card kpi"><div class="v">${v}</div><div class="l">${l}</div><div class="s">${s}</div></div>`;
+  return head("Jobs, audit and roles","Every dial, every after-call update and every text is a background job with an idempotency key. Failures retry with backoff; a job that can't succeed lands in the error queue for the admin. Campaigns need the practice manager's approval, a new prompt version goes live only if the regression suite passes, and every action is in a hash-chained audit log.")+
+  `<div class="grid g6 mb">${kp(SV.job_counts.done||0,"jobs done","dials, after-call work, texts")}${kp(J.filter(j=>j.attempts>1&&j.status==="done").length,"recovered on retry","a Twilio 503")}${kp(SV.job_counts.dead||0,"in the error queue","")}${kp(SV.job_counts.dropped||0,"dropped by the admin","a dead number")}${kp(A.filter(a=>a.action==="denied").length,"refused by role","front desk can't approve")}${kp(SV.audit_ok.ok?"intact":"broken","audit chain","verified on every build")}</div>
+  <div class="grid g2 mb"><div class="card" style="padding:4px 8px"><h2 style="margin:10px 8px">Jobs</h2><table><thead><tr><th>#</th><th>Kind</th><th>Status</th><th class="num">Tries</th><th>For</th><th>Last error</th></tr></thead><tbody>${jobs}</tbody></table></div>
+  <div><div class="card mb" style="padding:4px 8px"><h2 style="margin:10px 8px">Roles</h2><table><thead><tr><th>Permission</th>${roles.map(r=>`<th>${esc(r)}</th>`).join("")}</tr></thead><tbody>${mx}</tbody></table></div>
+  <div class="card mb" style="padding:4px 8px"><h2 style="margin:10px 8px">Integrations</h2><table><thead><tr><th>Adapter</th><th>Mode</th><th class="num">Calls</th><th>Live needs</th></tr></thead><tbody>${integ}</tbody></table></div>
+  <div class="card" style="padding:4px 8px"><h2 style="margin:10px 8px">Settings</h2><table><tbody>${sets}</tbody></table></div></div></div>
+  <div class="grid g2"><div class="card" style="padding:4px 8px"><h2 style="margin:10px 8px">Audit log</h2><table><thead><tr><th>Who</th><th>Role</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead><tbody>${aud}</tbody></table></div>
+  <div class="card"><h2>Structured logs</h2><div style="max-height:520px;overflow:auto">${logs}</div></div></div>`}
 function flip(){const r=document.documentElement,dark=r.dataset.theme?r.dataset.theme==="dark":matchMedia("(prefers-color-scheme: dark)").matches;r.dataset.theme=dark?"light":"dark";try{localStorage.setItem("vd-theme",r.dataset.theme)}catch(e){}}
 try{const t=localStorage.getItem("vd-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}
 let lastView="";
 function render(){if(speaking&&window.speechSynthesis){speechSynthesis.cancel();speaking=false}const h=decodeURIComponent(location.hash.slice(1))||"overview";const [v,arg]=h.split("/");
-  const views={overview,calls,calendar:calendarView,ops,evals,voice,rules,integrations,kb,line,call:()=>call(arg)};
+  const views={overview,calls,calendar:calendarView,ops,evals,voice,rules,integrations,kb,line,outbound,leads,platforms,system,call:()=>call(arg),out:()=>out(arg)};
   document.getElementById("app").innerHTML=`<div class="banner">Demo on synthetic data: a made-up practice with two locations, recorded calls with synthetic voices, and a simulated week of callers. Calendar, rules, checks and API payloads are real code.</div>`+(views[v]||overview)();
   nav(v);bindTips();tip.style.display="none";if(v==="call")wireAudio();if(v==="integrations")showReq(0);if(h!==lastView)window.scrollTo(0,0);lastView=h}
 window.addEventListener("hashchange",render);render();
