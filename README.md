@@ -7,15 +7,22 @@ approvals, an audit log and evals on simulated calls. The demo client is a phone
 
 **Live demo:** https://sibrahimpa1.github.io/voice-receptionist/
 
-The demo is the front-desk console:
+The demo opens on Monday morning at the front desk:
+- the work queue: callbacks the agent promised over the weekend, ordered by code (who asked for a
+  person, who was upset, how late the promise is), each with what the caller said, a suggested
+  opening line, claim and done, and a timeline that shows the escalation to Slack;
+- the drift watch: last week's calls measured day by day, with Friday's jump in noisy lines flagged
+  and the calls behind it listed;
+- webhooks and API: signed outgoing webhooks, a platform event handled once though it arrived twice,
+  API keys, settings with limits;
 - recorded calls you can listen to, with the transcript following along;
 - a simulated week of calls at both practices;
 - a regression suite comparing two prompt versions;
 - the voice-pipeline timings, the callback and review queues, and every API request the calls produced.
 
-No API key is needed for the demo or the tests.
+No API key is needed for the demo or the tests. A short guided tour starts on the first visit.
 
-![Overview](docs/screenshots/overview.png)
+![Work queue](docs/screenshots/desk.png)
 
 ## Inbound and outbound, on any voice platform
 
@@ -26,6 +33,9 @@ No API key is needed for the demo or the tests.
 | Calling rules | Calling window in the callee's own timezone, do-not-call list, consent for marketing calls, three attempts four hours apart, a text after the last one |
 | Lead qualification | Four questions scored in code: pain to the front desk now, high-value treatment to the treatment coordinator, routine care booked on the call |
 | Voice platforms | Twilio, Vapi and Retell webhooks verified with each platform's signature and turned into one event shape; outbound calls started on any of the three |
+| Callback queue | Every promised callback stored with a priority set in code, claimed and closed with version checks so two people never call the same patient, escalated once when it runs late |
+| Quality drift | A daily check of hand-offs, noisy lines, bookings and slow answers against the days before, with the calls behind any spike |
+| Connect | Signed outgoing webhooks with retries, API keys with rate limits, CSV exports, platform webhooks handled once |
 | Operations | Jobs with retries and an error queue, campaign approval, a prompt gate tied to the regression suite, roles, a hash-chained audit log |
 
 ![Outbound campaigns](docs/screenshots/outbound.png)
@@ -50,6 +60,10 @@ No API key is needed for the demo or the tests.
 - **Checked summaries.** The model writes the CRM summary. Code rejects it if it names a day or time that wasn't booked, and writes its own.
 - **Integrations.** Each call produces requests in the exact shape the APIs take: Google Calendar or Cal.com, HubSpot contacts, notes and callback tasks, and a Twilio SMS. Without keys they stay a dry run; with keys they are sent.
 
+| Drift watch | Webhooks and API |
+|---|---|
+| ![Drift watch](docs/screenshots/quality.png) | ![Webhooks and API](docs/screenshots/hooks.png) |
+
 | A call, with audio and per-turn latency | Evals: prompt v1 vs v2 |
 |---|---|
 | ![Call](docs/screenshots/call.png) | ![Evals](docs/screenshots/evals.png) |
@@ -64,6 +78,7 @@ No API key is needed for the demo or the tests.
 python -m voicedesk demo            # recorded calls + simulated week + evals, builds site/
 python -m voicedesk evals           # prompt v1 vs v2 on the regression suite
 python -m voicedesk call C-113      # one call, turn by turn
+python -m voicedesk worker --once   # one tick of the background worker (the loop runs without --once)
 pip install pytest fastapi httpx && python -m pytest -q
 ```
 
@@ -79,15 +94,50 @@ VOICEDESK_LIVE=1 uvicorn voicedesk.live:app --port 8000
 # Twilio number → Voice → "A call comes in": https://<your tunnel>/voice (HTTP POST)
 ```
 
-Operations API (campaigns, leads, platform webhooks, error queue, audit):
+Operations API and worker (calls, callback queue, quality, campaigns, webhooks, keys, exports):
 
 ```bash
 pip install "fastapi<0.130" "uvicorn<0.40"
-VOICE_SERVICE=1 uvicorn voicedesk.api:app --port 8001      # or: docker compose up
-curl -X POST localhost:8001/api/campaigns/draft -H 'X-User: helen'
-curl -X POST localhost:8001/api/campaigns/reminders/approve -H 'X-User: helen'
-curl -X POST localhost:8001/api/campaigns/reminders/start -H 'X-User: rosa'
+VOICE_SERVICE=1 uvicorn voicedesk.api:app --port 8001      # or: docker compose up (API + worker)
+python -m voicedesk worker                                 # SLA checks, daily drift check, alerts, webhooks
+curl -X POST localhost:8001/api/keys -H 'X-User: omar' -H 'content-type: application/json' -d '{"user":"rosa","label":"desk"}'
+curl localhost:8001/api/callbacks?state=open -H 'X-API-Key: vd_...'
+curl -X POST localhost:8001/api/callbacks/CB-309/claim -H 'X-API-Key: vd_...' -H 'If-Match: 3'
+curl "localhost:8001/api/calls?outcome=handoff&q=crown" -H 'X-API-Key: vd_...'
+curl localhost:8001/api/export/callbacks.csv -H 'X-User: helen'
 ```
+
+Set `VOICE_AUTH=keys` to turn off the `X-User` demo header. Every caller is rate-limited
+(`VOICE_RATE_PER_MINUTE`, 429 with Retry-After).
+
+## Inbound calls in the service
+
+Every finished call, whether from the live Twilio line, a recording or the simulator, is stored by
+`Service.record_call`: transcript, outcome, booking, hand-off, summary and review flags.
+
+- **Callback queue.** A promised callback gets a priority from why the call couldn't be finished
+  (emergency first, then a caller who asked for a person or was upset, then silent or noisy lines and
+  language), and a due time at the next opening. The queue is ordered by priority and then by how
+  late the promise is. Claim, release and done take an `If-Match` version: a second person who
+  loaded the same list gets a 409 instead of calling the same patient. Front desk and practice
+  manager can work it; only the manager can close a callback someone else claimed.
+- **Late promises escalate once.** The worker checks every five minutes. A callback past its due time
+  by more than the grace period (30 minutes, a setting) goes to Slack and fires a
+  `callback.overdue` webhook, once.
+- **Quality drift** (`voicedesk/watch.py`). Each morning yesterday's calls are measured: share handed
+  to a person, share with a noisy line, share of booking calls that ended booked, and the 90th
+  percentile time to answer. A day is flagged only when it is worse than the earlier days' average
+  by twice their spread and by a minimum that matters; days with fewer than ten calls are not judged.
+  The alert names the calls behind it.
+- **Outgoing webhooks.** `call.handoff`, `callback.created`, `callback.overdue`, `booking.created`
+  and `quality.drift`, each a job with retries, signed with HMAC-SHA256 over `timestamp.body`
+  (`X-Switchboard-Signature`, `X-Switchboard-Timestamp`), with a stable event id so a retry can be
+  dropped by the receiver.
+- **Platform webhooks are handled once.** Twilio's idempotency token, or a hash of the body for Vapi
+  and Retell, goes into a table with a unique index, so a retried event is logged as a duplicate
+  and ignored, even with two workers.
+- **Schema and settings.** Ordered migrations recorded in the database; settings have ranges and are
+  refused with 422 outside them; API keys are stored hashed and can be revoked.
 
 ## The outbound service
 
@@ -115,9 +165,9 @@ for Postgres; jobs; roles; audit; adapters; logs).
 
 | Role | Can |
 |---|---|
-| Front desk | start approved campaigns, read everything |
-| Practice manager | draft and approve campaigns, promote a prompt version |
-| Admin | retry or drop failed jobs, change settings (platform, calling window, attempts) |
+| Front desk | start approved campaigns, work the callback queue, read everything |
+| Practice manager | draft and approve campaigns, promote a prompt version, work and close any callback, export |
+| Admin | retry or drop failed jobs, change settings, manage API keys and webhooks, export |
 | Viewer | read everything |
 
 The demo Monday (`demo_run`, on a fake clock so the page is the same on every build) shows a
@@ -152,7 +202,8 @@ after the call ─► checked summary + CRM note ─► outbox: calendar, HubSpo
 | `voicedesk/summary.py` | CRM note and summary check |
 | `voicedesk/integrations.py` | Google Calendar, Cal.com, HubSpot and Twilio SMS requests; delivery with keys |
 | `voicedesk/sim.py` | Simulated callers, the stand-in model, the week and the regression suite |
-| `voicedesk/analytics.py`, `ops.py` | Weekly numbers, callback and review queues |
+| `voicedesk/analytics.py`, `ops.py` | Weekly numbers, last week's queues |
+| `voicedesk/watch.py` | Callback priority and lateness, daily quality drift |
 | `voicedesk/live.py` | Twilio webhook and the Claude model |
 | `voicedesk/site.py` | The static console |
 | `recordings/` | Recorded calls, and the script that renders their audio |
@@ -185,10 +236,11 @@ voicedesk/guard.py        rules that run before the model
 voicedesk/sim.py          simulated callers, the week and the regression suite
 voicedesk/outbound.py     calling rules, voicemail check, lead qualification
 voicedesk/providers.py    Twilio, Vapi and Retell: signatures, events, outbound requests
-voicedesk/service.py      campaigns, jobs, roles, audit, prompt gate, the demo Monday
+voicedesk/service.py      inbound calls, callback queue, drift checks, webhooks, campaigns, the demo Monday
+voicedesk/watch.py        callback priority, lateness and quality drift, decided in code
 voicedesk/api.py          operations API (FastAPI)
 voicedesk/live.py         the live Twilio phone line (FastAPI + TwiML)
-voicedesk/platform/       store, jobs, roles, audit, adapters, logs
+voicedesk/platform/       store and migrations, jobs, roles, audit, API keys, rate limits, adapters, logs
 voicedesk/site.py         the console in site/
 data/outbound.json        synthetic outbound lists and the do-not-call list
 ```
