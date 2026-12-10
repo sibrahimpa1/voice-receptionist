@@ -135,8 +135,25 @@ pre{background:var(--code);border-radius:10px;padding:12px;overflow:auto;font:12
 input[type=search],select{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:9px;padding:6px 10px;font:inherit;font-size:13px}
 .status{font-size:11.5px;font-weight:650;padding:2px 8px;border-radius:999px;white-space:nowrap}.st-due{background:rgba(208,59,59,.13);color:var(--crit)}.st-sch{background:rgba(237,161,0,.16);color:#a06c00}.st-done{background:var(--code);color:var(--muted)}.st-rev{background:var(--accent-soft);color:var(--accent)}
 .split{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px}
-@media (max-width:1100px){.g6{grid-template-columns:repeat(3,1fr)}}
-@media (max-width:900px){.app{grid-template-columns:1fr}aside{position:static;height:auto}.g6,.g4{grid-template-columns:repeat(2,1fr)}.g3,.g2,.g21,.g12,.split{grid-template-columns:1fr}main{padding:16px}.msg{max-width:94%}.hide-s{display:none}.bar{grid-template-columns:120px minmax(0,1fr) 32px}}
+.clockbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12.5px;color:var(--ink2);margin-bottom:14px}.clockbar b{color:var(--ink);font-variant-numeric:tabular-nums}.clockbar .pulse{width:8px;height:8px;border-radius:50%;background:var(--good);box-shadow:0 0 0 3px rgba(12,163,12,.15)}
+.desk{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:14px;align-items:start}
+.q{display:flex;flex-direction:column;gap:8px}
+.qi{display:grid;grid-template-columns:6px minmax(0,1fr) auto;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px 12px 0;cursor:pointer;color:var(--ink);text-align:left;font:inherit;width:100%}
+.qi:hover{border-color:var(--muted)}.qi.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}.qi .rail{border-radius:0 4px 4px 0}
+.qi>span:last-child{align-self:start}.qi .t{font-weight:650}
+.sla b{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--ink);opacity:.5}.qi .m{font-size:12.5px;color:var(--ink2)}
+.late{font:600 12px ui-monospace,Menlo,monospace;padding:2px 7px;border-radius:6px;white-space:nowrap}.late.over{background:rgba(208,59,59,.13);color:var(--crit)}.late.soon{background:rgba(237,161,0,.16);color:#a06c00}.late.fine{background:var(--code);color:var(--muted)}
+.pri{font-size:10.5px;font-weight:750;letter-spacing:.06em;text-transform:uppercase}
+.sla{height:6px;border-radius:3px;background:var(--track);position:relative;margin-top:8px;overflow:hidden}.sla i{position:absolute;top:0;bottom:0;left:0;border-radius:3px}
+.tl{position:relative;margin:4px 0 0 6px;padding-left:16px;border-left:2px solid var(--line)}.tl>div{position:relative;margin:0 0 10px;font-size:13px}.tl>div:before{content:"";position:absolute;left:-22px;top:5px;width:10px;height:10px;border-radius:50%;background:var(--panel);border:2px solid var(--muted)}.tl>div.hot:before{border-color:var(--crit);background:var(--crit)}.tl>div.ok:before{border-color:var(--good);background:var(--good)}
+.say{background:var(--accent-soft);color:var(--ink);border-radius:12px;padding:10px 12px;font-size:14px}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:var(--panel);padding:9px 14px;border-radius:10px;font-size:13px;z-index:30;max-width:92vw}
+.coach{position:fixed;right:20px;bottom:20px;width:340px;max-width:calc(100vw - 40px);background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.18);padding:16px 18px;z-index:20}
+.coach .n{font-size:11px;color:var(--muted);letter-spacing:.06em;text-transform:uppercase}.coach h2{margin:4px 0 6px}.coach p{margin:0 0 12px;font-size:13.5px;color:var(--ink2)}.coach .dots{display:flex;gap:5px}.coach .dots i{width:7px;height:7px;border-radius:50%;background:var(--track)}.coach .dots i.on{background:var(--accent)}
+.hl{outline:3px solid var(--accent);outline-offset:3px;border-radius:14px}
+.sm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+@media (max-width:1100px){.g6{grid-template-columns:repeat(3,1fr)}.desk{grid-template-columns:1fr}}
+@media (max-width:900px){.app{grid-template-columns:1fr}aside{position:static;height:auto}.g6,.g4{grid-template-columns:repeat(2,1fr)}.g3,.g2,.g21,.g12,.split{grid-template-columns:1fr}main{padding:16px}.msg{max-width:94%}.hide-s{display:none}.sm{grid-template-columns:1fr}aside{padding:12px 10px}.site,.grp,.demo{display:none}.nav{display:flex;gap:4px;overflow-x:auto;margin-top:10px;scrollbar-width:none}.nav a{flex:none;margin:0}.top{flex-direction:column}.top>div:last-child{justify-content:flex-start!important}.desk>div:last-child{position:static!important}.coach{right:10px;left:10px;bottom:10px;width:auto}.bar{grid-template-columns:120px minmax(0,1fr) 32px}}
 </style></head><body>
 <div class="app"><aside><div class="logo"><i>☎</i>Switchboard</div><div class="site">Maple Street Dental · 2 practices</div><nav class="nav" id="nav"></nav>
 <div class="demo">Demo on synthetic data. A made-up practice with two locations, recorded calls with synthetic voices, and a week of simulated callers. The calendar, rules, checks and API payloads are real code.</div></aside>
@@ -155,12 +172,15 @@ const rulesOf=c=>c.events.filter(e=>e.who==="rule").map(e=>e.rule).concat(c.summ
 const tip=document.getElementById("tip");
 function bindTips(){document.querySelectorAll("[data-tip]").forEach(el=>{el.addEventListener("mousemove",e=>{tip.innerHTML=el.getAttribute("data-tip");tip.style.display="block";tip.style.left=Math.min(e.clientX+14,innerWidth-310)+"px";tip.style.top=(e.clientY+14)+"px"});el.addEventListener("mouseleave",()=>tip.style.display="none")})}
 function head(t,l,extra=""){return `<div class="top"><div><h1>${t}</h1><p class="lede">${l}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">${extra}<button class="btn" onclick="flip()">◐ Theme</button></div></div>`}
-const NAV=[["Front desk",[["overview","Overview"],["calls","Calls",C.length],["calendar","Calendar"],["ops","Operations",D.ops.callbacks.filter(x=>x.status!=="done").length+D.ops.qa.filter(x=>x.status==="to review").length]]],
+const QV=D.svc.queue_view,OPEN=QV.rows.filter(r=>r.state!=="done");
+const DRIFT=D.svc.quality.filter(r=>r.flagged);
+const NAV=[["Today",[["desk","Work queue",OPEN.length+D.svc.review.length],["calls","Calls",C.length],["calendar","Calendar"]]],
+ ["Quality",[["quality","Drift watch",DRIFT.length||""],["evals","Evals: prompt v1 vs v2"],["rules","Rules and guardrails"],["voice","Voice pipeline"]]],
  ["Outbound",[["outbound","Campaigns"],["leads","Web leads"]]],
- ["Quality",[["evals","Evals: prompt v1 vs v2"],["voice","Voice pipeline"],["rules","Rules and guardrails"]]],
- ["Setup",[["integrations","Integrations"],["platforms","Twilio, Vapi, Retell"],["kb","Knowledge base"],["line","Phone line"]]],
+ ["Reports",[["overview","Week in numbers"],["ops","Last week's queues"]]],
+ ["Connect",[["hooks","Webhooks and API"],["integrations","After-call systems"],["platforms","Twilio, Vapi, Retell"],["kb","Knowledge base"],["line","Phone line"]]],
  ["Admin",[["system","Jobs, audit, roles",D.svc.job_counts.dead||""]]]];
-function nav(v){document.getElementById("nav").innerHTML=NAV.map(([g,items])=>`<div class="grp">${g}</div>`+items.map(([k,l,n])=>`<a href="#${k}" class="${v===k||(v==="call"&&k==="calls")||(v==="out"&&k==="outbound")?"on":""}">${l}${n?`<b>${n}</b>`:""}</a>`).join("")).join("")}
+function nav(v){document.getElementById("nav").innerHTML=NAV.map(([g,items])=>`<div class="grp">${g}</div>`+items.map(([k,l,n])=>`<a href="#${k}" class="${v===k||(v==="call"&&k==="calls")||(v==="out"&&k==="outbound")||(v==="cb"&&k==="desk")?"on":""}">${l}${n?`<b>${n}</b>`:""}</a>`).join("")).join("")}
 
 /* ---------- charts ---------- */
 function donut(counts,size=150){const keys=Object.keys(OC).filter(k=>counts[k]);const tot=keys.reduce((a,k)=>a+counts[k],0);let a0=-Math.PI/2,segs="";const R=size*.42,r=size*.27,cx=size/2,cy=size/2;
@@ -182,10 +202,119 @@ function hbars(rows,color,href){const max=Math.max(...rows.map(r=>r[1]),1);retur
 function stackRow(parts,max){return `<span class="track">${parts.map(([v,c,t])=>`<i style="width:${100*v/max}%;background:${c}" data-tip="${esc(t)}"></i>`).join("")}</span>`}
 
 /* ---------- views ---------- */
+/* ---------- the front desk's work queue (landing) ---------- */
+const PRI={urgent:["var(--crit)","Urgent"],high:["var(--s2)","High"],normal:["var(--s1)","Normal"]};
+const NOW=QV.at,GRACE=+D.svc.settings.callback_grace_minutes;
+const hm=s=>new Date(s+":00").toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"});
+const mins=m=>m>=60?`${Math.floor(m/60)}h ${m%60}m`:`${m}m`;
+const REASON={asked_for_person:"Asked for a person",upset_caller:"Upset caller",silence:"Silent line",spanish_caller:"Spanish speaker",emergency:"Emergency",noisy_line:"Noisy line"};
+const WHY={urgent:"Emergency words: the code puts these first, whatever the time.",high:"The caller asked for a person or was upset. A person promised, so a person calls back first.",normal:"The agent couldn't finish the call (silent or noisy line, or language). Worth a call, not ahead of people who asked."};
+let SEL=null,LOCAL={};
+function cbState(r){return Object.assign({},r,LOCAL[r.id]||{})}
+function lateTag(r){const m=r.late_minutes;if(r.state==="done")return `<span class="late fine">done</span>`;return m>GRACE?`<span class="late over" data-tip="Promised for ${hm(r.due)}; the grace period is ${GRACE} min">${mins(m)} late</span>`:m>0?`<span class="late soon">${mins(m)} late</span>`:`<span class="late fine">due in ${mins(-m)}</span>`}
+function qItem(r,kind){r=cbState(r);const c=byId[r.call]||{},[col,pl]=PRI[r.priority];const SC=180,pct=Math.max(3,Math.min(100,100*r.late_minutes/SC));
+  return `<button class="qi ${SEL===r.id?"sel":""}" onclick="pick('${r.id}')" data-q="${r.id}"><span class="rail" style="background:${col}"></span><span><span class="pri" style="color:${col}">${pl}</span> <span class="note">· ${esc(REASON[r.reason]||r.reason)} · ${esc(r.location)}</span>
+   <div class="t">${esc(c.title||r.call)}</div><div class="m">Called ${fmtT(c.at||r.promised_at)} · promised for ${hm(r.due)}${r.state==="claimed"?` · <b>${esc(U(r.claimed_by))} is calling</b>`:""}</div>
+   <div class="sla" data-tip="How late against the promise (scale: 3 hours). The mark is the ${GRACE}-minute grace period."><b style="left:${100*GRACE/SC}%"></b><i style="width:${pct}%;background:${r.late_minutes>GRACE?"var(--crit)":r.late_minutes>0?"var(--s4)":"var(--s3)"}"></i></div></span><span>${lateTag(r)}</span></button>`}
+function reviewItem(x){const c=byId[x.id]||{};return `<a class="qi" href="#call/${x.id}" style="text-decoration:none"><span class="rail" style="background:var(--s7)"></span><span><span class="pri" style="color:var(--s7)">Listen</span> <span class="note">· ${esc(x.location)} · ${fmtT(x.at)}</span><div class="t">${esc(c.title||x.id)}</div><div class="m">${x.review.map(esc).join(" · ")}</div></span><span class="late fine">${x.id}</span></a>`}
+function opener(r,c){const d=new Date(c.at+":00").toLocaleDateString("en-US",{weekday:"long"});
+  if(r.reason==="spanish_caller")return `"Hola, le llamamos de Maple Street Dental. Usted nos llamó el ${d}; ¿en qué le podemos ayudar?" <span class="note">(bilingual line)</span>`;
+  if(r.reason==="silence")return `"Hi, this is Maple Street Dental. We had a call from this number on ${d} but couldn't hear anyone. Did you need something from us?"`;
+  if(r.reason==="upset_caller")return `"Hi, this is Helen at Maple Street Dental. You called on ${d} and our phone assistant didn't get you what you needed. I'm sorry about that. How can I fix it?"`;
+  return `"Hi, this is Maple Street Dental returning your call from ${d}. You asked to speak with someone; how can I help?"`}
+function detail(id){const r0=QV.rows.find(x=>x.id===id)||D.svc.callbacks.find(x=>x.id===id);if(!r0)return "";const r=cbState(r0),c=byId[r.call]||{events:[]};
+  const said=c.events.filter(e=>e.who==="caller"&&e.text).map(e=>e.text).slice(0,3);
+  const aud=D.svc.audit.filter(a=>a.target==="callback:"+id).slice().reverse();
+  const tl=[[`Call ${r.call} at ${fmtT(c.at||r.promised_at)}`,"The office was closed, so the agent promised a callback at the next opening.",""],[`Promised for ${hm(r.due)}`,`Priority ${r.priority}, set by code from the reason: ${esc(REASON[r.reason]||r.reason)}.`,""]]
+   .concat(aud.filter(a=>a.action!=="callback.promised").map(a=>a.action==="callback.overdue"?[`${mins(a.detail.late_minutes)} late: escalated`,`Slack alert to ${esc(D.svc.settings.alert_channel)} and a <span class="mono">callback.overdue</span> webhook. Once only.`,"hot"]:[`${esc(U(a.actor))}: ${esc(a.action.replace("callback.",""))}`,esc(a.detail.note||""),a.action==="callback.done"?"ok":""]));
+  if(LOCAL[id])tl.push([`You: ${LOCAL[id].state==="done"?"done":"claimed"}`,"In the demo this stays in your browser. Against the API it is POST /api/callbacks/"+id+"/"+(LOCAL[id].state==="done"?"done":"claim")+" with If-Match: "+r0.version,LOCAL[id].state==="done"?"ok":""]);
+  const mine=r.state==="claimed"&&r.claimed_by==="you",other=r.state==="claimed"&&r.claimed_by!=="you";
+  return `<div class="card" data-g="detail"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><span class="pri" style="color:${PRI[r.priority][0]}">${PRI[r.priority][1]} · ${esc(REASON[r.reason]||r.reason)}</span><h2 style="margin:4px 0 2px;font-size:17px">${esc(c.title||r.call)}</h2><div class="note">${esc(r.location)} · <span class="mono">${esc(r.phone||"number withheld")}</span> · <a href="#call/${r.call}">open call ${r.call}</a></div></div>${lateTag(r)}</div>
+   <h3>Why it's here</h3><p style="margin:0" class="note">${WHY[r.priority]}</p>
+   ${said.length?`<h3>What the caller said</h3>${said.map(t=>`<div class="msg caller" style="max-width:100%;cursor:default;margin-bottom:6px">${esc(t)}</div>`).join("")}`:""}
+   ${c.summary?`<h3>Summary written to the CRM</h3><p style="margin:0">${esc(c.summary)}</p>`:""}
+   <h3>Suggested opening line</h3><div class="say">${opener(r,c)}</div>
+   <div style="display:flex;gap:8px;margin:14px 0 4px;flex-wrap:wrap" data-g="actions">${r.state==="open"?`<button class="btn primary" onclick="act('${id}','claim')">I'm calling them</button>`:""}${mine?`<button class="btn primary" onclick="act('${id}','done')">Mark done</button><button class="btn" onclick="act('${id}','release')">Release</button>`:""}${other?`<button class="btn" onclick="act('${id}','claim')">I'm calling them</button>`:""}${r.state==="done"?'<span class="ok">Done</span>':""}</div>
+   <h3>Timeline</h3><div class="tl">${tl.map(([t,d,k])=>`<div class="${k}"><b>${t}</b><div class="note">${d}</div></div>`).join("")}</div></div>`}
+function pick(id){SEL=id;try{history.replaceState(null,"","#desk/"+id)}catch(e){}render(true);if(innerWidth<1100){const d=document.querySelector('[data-g="detail"]');d&&d.scrollIntoView({behavior:"smooth"})}}
+function toast(t){let el=document.getElementById("toast");if(!el){el=document.createElement("div");el.id="toast";el.className="toast";document.body.appendChild(el)}el.innerHTML=t;el.style.display="block";clearTimeout(window._tt);window._tt=setTimeout(()=>el.style.display="none",4200)}
+function act(id,a){const r=cbState(QV.rows.find(x=>x.id===id));
+  if(a==="claim"&&r.state==="claimed"&&r.claimed_by!=="you"){toast(`409 Conflict: ${esc(U(r.claimed_by))} claimed this at 09:30. The queue checks the version you loaded, so two people never call the same patient.`);return}
+  LOCAL[id]=a==="release"?{state:"open",claimed_by:null}:{state:a==="claim"?"claimed":"done",claimed_by:"you"};
+  toast(a==="claim"?"Claimed. Nobody else at the desk can take it now.":a==="done"?"Done. It leaves the queue and the audit log records who closed it.":"Released back to the queue.");render(true)}
+function desk(arg){const rows=QV.rows.map(cbState),open=rows.filter(r=>r.state!=="done");if(arg)SEL=arg;if(!SEL||!rows.find(r=>r.id===SEL))SEL=(open[0]||rows[0]||{}).id;
+  const done=D.svc.callbacks.filter(r=>r.state==="done"&&r.done_at&&r.done_at.startsWith(NOW.slice(0,10)));
+  const over=open.filter(r=>r.late_minutes>GRACE).length,urgent=D.svc.alerts.filter(a=>/^Urgent/.test(a.text)).slice(-1)[0];
+  return `<div class="top"><div><h1>Good morning, Rosa</h1><p class="lede">The phone agent covered the weekend. Before you open the line, here is what it promised callers and couldn't finish, in the order to work it. The order comes from code: who is waiting, why, and how late the promise is.</p></div><div style="display:flex;gap:8px"><button class="btn" onclick="guide(0)">? Show me around</button><button class="btn" onclick="flip()">◐ Theme</button></div></div>
+  <div class="grid g4 mb"><div class="card kpi"><div class="v">${open.length}</div><div class="l">callbacks to make</div><div class="s">${open.filter(r=>r.state==="claimed").length} being called now</div></div>
+   <div class="card kpi"><div class="v" style="color:${over?"var(--crit)":"inherit"}">${over}</div><div class="l">past the ${GRACE}-minute grace</div><div class="s">each escalated once to Slack</div></div>
+   <div class="card kpi"><div class="v">${D.svc.review.length}</div><div class="l">calls worth a listen</div><div class="s">flagged by the checks, not by chance</div></div>
+   <div class="card kpi"><div class="v">${done.length}</div><div class="l">closed this morning</div><div class="s">${done.map(r=>esc(U(r.done_by))).join(", ")||"none yet"}</div></div></div>
+  ${DRIFT.length?`<a href="#quality" class="card mb" style="display:flex;gap:12px;align-items:center;text-decoration:none;color:var(--ink);border-color:var(--s4)"><span class="late soon">drift</span><span><b>${esc(DRIFT[0].label[0].toUpperCase()+DRIFT[0].label.slice(1))} on ${new Date(DRIFT[0].day+"T12:00").toLocaleDateString("en-US",{weekday:"long"})}: ${esc(DRIFT[0].why)}.</b> <span class="note">Calls ${DRIFT[0].calls.slice(0,4).join(", ")}. Open the drift watch →</span></span></a>`:""}
+  <div class="desk"><div><div class="q" data-g="queue">${open.map(r=>qItem(r)).join("")||'<div class="card note">Nothing waiting. The agent will add callbacks here as it promises them.</div>'}</div>
+   <h3 style="margin-top:18px">Worth a listen</h3><div class="q">${D.svc.review.slice(-6).reverse().map(reviewItem).join("")}</div>
+   ${urgent?`<h3 style="margin-top:18px">Sent to the on-call dentist overnight</h3><div class="card note">${esc(urgent.text)}. Hand-offs never wait in this queue: they go to a person during the call.</div>`:""}</div>
+   <div style="position:sticky;top:16px">${detail(SEL)}</div></div>`}
+
+/* ---------- quality drift ---------- */
+const MET={handoff_rate:["Calls handed to a person","up"],noisy_rate:["Calls with a noisy line","up"],booking_rate:["Booking calls that ended booked","down"],p90_answer_ms:["Slowest answers, 90th percentile","up"]};
+function spark(metric){const rows=D.svc.quality.filter(r=>r.metric===metric),W=460,H=150,l=44,b=26,t=14;const vals=rows.map(r=>r.value).filter(v=>v!=null);if(!vals.length)return "";
+  const ms=metric==="p90_answer_ms",max=ms?Math.ceil(Math.max(...vals)/500)*500+250:metric==="booking_rate"?1:Math.max(.2,...vals)*1.25,min=ms?Math.max(0,Math.floor(Math.min(...vals)/500)*500-250):metric==="booking_rate"?.5:0,X=i=>l+i*(W-l-10)/Math.max(1,rows.length-1),Y=v=>H-b-(H-b-t)*(v-min)/(max-min);
+  const fmt=v=>ms?(v/1000).toFixed(1)+" s":Math.round(v*100)+"%";let g="";
+  [min,(min+max)/2,max].forEach(v=>{g+=`<line x1="${l}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${l-6}" y="${Y(v)+4}" text-anchor="end">${fmt(v)}</text>`});
+  rows.forEach((r,i)=>{if(r.baseline!=null)g+=`<line x1="${X(i)-12}" x2="${X(i)+12}" y1="${Y(r.baseline)}" y2="${Y(r.baseline)}" stroke="var(--muted)" stroke-dasharray="3 3" data-tip="usual before this day: ${fmt(r.baseline)}"/>`});
+  g+=`<polyline fill="none" stroke="var(--accent)" stroke-width="2" points="${rows.map((r,i)=>r.value==null?"":`${X(i)},${Y(r.value)}`).join(" ")}"/>`;
+  rows.forEach((r,i)=>{if(r.value==null)return;const d=new Date(r.day+"T12:00");g+=`<circle cx="${X(i)}" cy="${Y(r.value)}" r="${r.flagged?6:3.5}" fill="${r.flagged?"var(--crit)":"var(--accent)"}" data-tip="${d.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"})}: ${fmt(r.value)} · ${esc(r.why)}"/><text x="${X(i)}" y="${H-8}" text-anchor="middle">${d.toLocaleDateString("en-US",{weekday:"short"})}</text>`});
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(MET[metric][0])} by day">${g}</svg>`}
+function quality(){const Q=D.svc.quality,days=[...new Set(Q.map(r=>r.day))];
+  return head("Drift watch","Every morning the worker measures yesterday's calls against the days before it. A day is flagged only when it is worse than the usual by more than the day-to-day noise and by an amount that matters, and the alert lists the calls behind it so a manager can listen instead of guess.")+
+  (DRIFT.length?DRIFT.map(r=>`<div class="card mb" style="border-color:var(--s4)" data-g="drift"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="late soon">flagged</span><b>${esc(MET[r.metric][0])}, ${new Date(r.day+"T12:00").toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric"})}</b><span class="note">${esc(r.why)}</span></div>
+   <h3>The calls behind it</h3><div style="display:flex;gap:8px;flex-wrap:wrap">${r.calls.map(id=>`<a class="chip" href="#call/${id}" style="font-size:12.5px">${id} · ${esc((byId[id]||{}).title||"")}</a>`).join("")}</div>
+   <p class="note" style="margin:10px 0 0">Sent once to ${esc(D.svc.settings.alert_channel)} in Slack and as a <span class="mono">quality.drift</span> webhook. Friday's recorded calls include a construction site and a bad cell line, so the noisy-line check fired on the right day.</p></div>`).join(""):`<div class="card mb note">No day is outside the usual range.</div>`)+
+  `<div class="sm mb">${Object.keys(MET).map(m=>`<div class="card"><h2>${MET[m][0]} <span class="note" style="font-weight:400">${MET[m][1]==="up"?"higher is worse":"lower is worse"}</span></h2>${spark(m)}</div>`).join("")}</div>
+  <div class="card" style="padding:4px 8px"><h2 style="margin:10px 8px">How each day was judged</h2><table><thead><tr><th>Day</th>${Object.keys(MET).map(m=>`<th>${MET[m][0]}</th>`).join("")}</tr></thead><tbody>${days.map(d=>`<tr><td style="white-space:nowrap">${new Date(d+"T12:00").toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"})}</td>${Object.keys(MET).map(m=>{const r=Q.find(x=>x.day===d&&x.metric===m);return `<td class="${r.flagged?"bad":""}"><b>${r.value==null?"–":m==="p90_answer_ms"?r.value+" ms":Math.round(r.value*100)+"%"}</b><div class="note">${esc(r.why)}</div></td>`}).join("")}</tr>`).join("")}</tbody></table></div>
+  <p class="note">Rules: at least ${D.svc.settings.drift_min_days} earlier days with ten or more calls; worse than the earlier average by twice its spread and by a floor (10 points for hand-offs, 5 for noisy lines, 12 for bookings, 400 ms for answers). Weekends with a handful of calls are not judged.</p>`}
+
+/* ---------- webhooks and API ---------- */
+function hooks(){const subs=D.svc.subscriptions,del=D.svc.deliveries,ev=D.svc.webhook_events,keys=D.svc.keys,L=D.svc.limits;
+  const byEvent={};del.forEach(d=>{const e=d.headers["X-Switchboard-Event"];byEvent[e]=(byEvent[e]||0)+1});
+  const first=del[0],retried=del.filter((d,i)=>del.findIndex(x=>x.body===d.body)!==i);
+  return head("Webhooks and API","The practice's own systems hear about every hand-off, callback, booking and drift alert as a signed webhook, and can read and work the queue through the API. Webhooks from Twilio, Vapi and Retell are checked and handled once, even when the platform sends them twice.")+
+  `<div class="grid g2 mb"><div class="card" style="padding:4px 8px"><h2 style="margin:10px 8px">Outgoing webhooks</h2><table><thead><tr><th>URL</th><th>Events</th><th>Secret</th></tr></thead><tbody>${subs.map(s=>`<tr><td class="mono" style="word-break:break-all">${esc(s.url)}</td><td>${s.events.map(e=>`<span class="chip">${e}</span>`).join("")}</td><td class="mono note">${esc(s.secret)}</td></tr>`).join("")}</tbody></table>
+   <div style="margin:8px">${hbars(Object.entries(byEvent).map(([k,n])=>[k,n]),"var(--accent)")}<p class="note">${del.length} deliveries. The first one hit a 502 and was retried by the job queue with the same event id${retried.length?` (${retried.length} retry)`:""}, so the receiver can drop the copy.</p></div></div>
+   <div class="card"><h2>A delivery, as the receiver gets it</h2>${first?`<pre>POST ${esc(subs[0].url)}
+${Object.entries(first.headers).map(([k,v])=>k+": "+v).join("\n")}
+
+${esc(JSON.stringify(JSON.parse(first.body),null,2))}</pre>`:""}<p class="note" style="margin:8px 0 0">Signature: HMAC-SHA256 over "timestamp.body" with the subscription's secret. Receivers should reject anything older than five minutes.</p></div></div>
+  <div class="grid g2 mb"><div class="card" style="padding:4px 8px"><h2 style="margin:10px 8px">Incoming platform events</h2><table><thead><tr><th>Platform</th><th>Event id</th><th>Outcome</th></tr></thead><tbody>${ev.map(e=>`<tr><td>${esc(e.source)}</td><td class="mono note">${esc(e.event_id)}</td><td>${e.outcome==="accepted"?'<span class="ok">accepted</span>':e.outcome==="duplicate"?'<span class="late soon">duplicate, ignored</span>':`<span class="bad">${esc(e.outcome)}</span> <span class="note">${esc(e.detail||"")}</span>`}</td></tr>`).join("")}</tbody></table><p class="note" style="margin:8px">Twilio's idempotency token is used when present, otherwise a hash of the body. A unique index makes "handled once" hold even with two workers.</p></div>
+   <div class="card" style="padding:4px 8px"><h2 style="margin:10px 8px">API keys</h2><table><thead><tr><th>Key</th><th>Acts as</th><th>Label</th><th>Status</th></tr></thead><tbody>${keys.map(k=>`<tr><td class="mono">${esc(k.prefix)}…</td><td>${esc(U(k.user_id))}</td><td>${esc(k.label)}</td><td>${k.revoked_at?'<span class="bad">revoked</span>':'<span class="ok">active</span>'}</td></tr>`).join("")}</tbody></table><p class="note" style="margin:8px">Keys are stored hashed and shown once. Every caller is rate-limited (${esc(D.svc.settings.rate_per_minute)} a minute by default; 429 with Retry-After).</p></div></div>
+  <div class="grid g2"><div class="card"><h2>Work the queue from your own tools</h2><pre>curl -H "X-API-Key: vd_…" https://switchboard.example/api/callbacks?state=open
+
+curl -X POST -H "X-API-Key: vd_…" -H "If-Match: 3" \
+  https://switchboard.example/api/callbacks/CB-309/claim
+# 409 if someone claimed it after you loaded the list
+
+curl -H "X-API-Key: vd_…" "https://switchboard.example/api/calls?q=crown&amp;outcome=handoff"
+curl -H "X-API-Key: vd_…" https://switchboard.example/api/export/callbacks.csv</pre></div>
+   <div class="card" style="padding:4px 8px"><h2 style="margin:10px 8px">Settings with limits</h2><table><thead><tr><th>Setting</th><th>Value</th><th>Allowed</th></tr></thead><tbody>${Object.entries(L).map(([k,[lo,hi]])=>`<tr><td class="mono">${esc(k)}</td><td>${esc(D.svc.settings[k])}</td><td class="note">${lo} to ${hi}</td></tr>`).join("")}</tbody></table><p class="note" style="margin:8px">Admins only; a value outside the range is refused with 422 and every change is in the audit log. Schema version ${D.svc.schema_version}, applied by ordered migrations.</p></div></div>`}
+
+/* ---------- first-run guide ---------- */
+const STEPS=[["desk","queue","Start here: the queue","These are callbacks the agent promised over the weekend. Code puts the person who asked for a human ahead of a silent line, and shows how late each promise is."],
+ ["desk","actions","Take one","Click a callback, read what the caller said and the suggested opening line, then press \"I'm calling them\". Try the one Rosa already has to see the conflict check."],
+ ["quality","drift","Something changed on Friday","The drift watch compares each day with the days before it. Friday's noisy-line rate jumped, and the alert names the calls to listen to."],
+ ["hooks",null,"Connect your systems","Signed webhooks for hand-offs, callbacks, bookings and drift; API keys with rate limits; platform webhooks handled once."]];
+let G=-1;
+function guide(i){G=i;if(i<0||i>=STEPS.length){G=-1;try{localStorage.setItem("vd-guide","done")}catch(e){}document.getElementById("coach")&&document.getElementById("coach").remove();document.querySelectorAll(".hl").forEach(x=>x.classList.remove("hl"));return}
+  const [v]=STEPS[i];if((location.hash.slice(1).split("/")[0]||"desk")!==v)location.hash=v;else showCoach()}
+function showCoach(){document.querySelectorAll(".hl").forEach(x=>x.classList.remove("hl"));let el=document.getElementById("coach");if(G<0){el&&el.remove();return}
+  const [v,g,t,txt]=STEPS[G];if(!el){el=document.createElement("div");el.id="coach";el.className="coach";el.setAttribute("role","dialog");document.body.appendChild(el)}
+  el.innerHTML=`<div class="n">Step ${G+1} of ${STEPS.length}</div><h2>${t}</h2><p>${txt}</p><div style="display:flex;justify-content:space-between;align-items:center"><span class="dots">${STEPS.map((_,k)=>`<i class="${k===G?"on":""}"></i>`).join("")}</span><span style="display:flex;gap:6px"><button class="btn" onclick="guide(-1)">Skip</button><button class="btn primary" onclick="guide(${G+1})">${G===STEPS.length-1?"Done":"Next"}</button></span></div>`;
+  const tgt=g&&document.querySelector(`[data-g="${g}"]`);if(tgt){tgt.classList.add("hl");tgt.scrollIntoView({block:"center",behavior:"smooth"})}}
+
 function overview(){const s=ST,lat=s.latency;const handled=Math.round(100*s.handled/s.calls);
   const reasons=Object.entries(s.handoff_reasons).sort((a,b)=>b[1]-a[1]).map(([k,n])=>[RN(k),n,"#rules"]);
   const locs=Object.entries(s.by_location);
-  return head("Front desk, week of November 16","Two practices, one voice agent. It answers from each practice's knowledge base, books into the real calendar, moves and cancels appointments, and hands the call to a person when it should. Code checks every turn.")+
+  return head("Week in numbers: November 16 to 20","Two practices, one voice agent. It answers from each practice's knowledge base, books into the real calendar, moves and cancels appointments, and hands the call to a person when it should. Code checks every turn.")+
   `<div class="grid g6 mb">
    <div class="card kpi"><div class="v">${s.calls}</div><div class="l">calls this week</div><div class="s">${locs.map(([l,v])=>`${l} ${v.calls}`).join(" · ")}</div></div>
    <div class="card kpi"><div class="v" style="color:var(--accent)">${handled}%</div><div class="l">handled without a person</div><div class="s">${s.handled} of ${s.calls}</div></div>
@@ -286,7 +415,7 @@ function calendarView(){const src=D.calendars[CAL.src],locs=Object.keys(src);if(
   <div class="card">${calGrid(bk,cl,CAL.wk)}</div>`}
 
 function ops(){const O=D.ops;
-  return head("Operations","What the front desk sees: callbacks to make, calls transferred to them, and calls flagged for a quick review.")+
+  return head("Last week's queues","The week of November 16 as the front desk saw it: callbacks made, calls transferred, and calls flagged for a quick review. Today's queue is on the <a href=\"#desk\">work queue</a>.")+
   `<div class="grid g3 mb"><div class="card kpi"><div class="v">${O.callbacks.filter(x=>x.status!=="done").length}</div><div class="l">callbacks open</div><div class="s">${O.callbacks.length} this week</div></div><div class="card kpi"><div class="v">${O.transfers.length}</div><div class="l">calls transferred</div><div class="s">${O.transfers.filter(x=>x.priority==="urgent").length} urgent · ${O.transfers.filter(x=>x.after_hours).length} to the on-call dentist</div></div><div class="card kpi"><div class="v">${O.qa.filter(x=>x.status==="to review").length}</div><div class="l">calls to review</div><div class="s">${O.qa.length} flagged this week</div></div></div>
   <div class="card mb" style="padding:4px 8px"><h2 style="margin:10px 8px">Callback queue</h2><table><thead><tr><th>Status</th><th>Due</th><th>Call</th><th class="hide-s">Practice</th><th>Why</th><th class="hide-s">Phone</th></tr></thead><tbody>${O.callbacks.map(x=>`<tr class="click" onclick="location.hash='call/${x.id}'"><td>${status(x.status)}</td><td style="white-space:nowrap">${fmtT(x.due)}</td><td class="mono">${x.id}</td><td class="hide-s">${esc(x.location)}</td><td>${esc(RN(x.reason))}<div class="note">${esc(x.summary)}</div></td><td class="mono hide-s">${esc(x.phone||"withheld")}</td></tr>`).join("")}</tbody></table></div>
   <div class="grid g2"><div class="card" style="padding:4px 8px"><h2 style="margin:10px 8px">Transfers</h2><table><thead><tr><th>When</th><th>Call</th><th>Reason</th><th class="num">Picked up</th></tr></thead><tbody>${O.transfers.map(x=>`<tr class="click" onclick="location.hash='call/${x.id}'"><td class="note" style="white-space:nowrap">${fmtT(x.at)}</td><td class="mono">${x.id}</td><td>${esc(RN(x.reason))} ${x.priority==="urgent"?'<span class="rule">urgent</span>':""}${x.after_hours?'<span class="chip">on-call</span>':""}</td><td class="num">${x.answered_in}s</td></tr>`).join("")}</tbody></table><p class="note" style="margin:6px 8px">Pick-up times are simulated.</p></div>
@@ -353,7 +482,7 @@ VOICEDESK_LIVE=1 uvicorn voicedesk.live:app --port 8000
 
 
 /* ---------- outbound, platforms, admin ---------- */
-const SV=D.svc;const U=u=>(SV.users[u]||{name:u}).name;
+const SV=D.svc;const U=u=>u==="you"?"You":(SV.users[u]||{name:u}).name;
 const ost=s=>{const m={done:"st-done",skipped:"st-sch",failed:"st-due",unreached:"st-rev","handed off":"st-rev",retrying:"st-sch",scheduled:"st-sch",running:"st-done",approved:"st-done",draft:"st-sch",dropped:"st-sch",dead:"st-due",queued:"st-sch"};return `<span class="status ${m[s]||"st-done"}">${esc(s)}</span>`};
 const CAMPN={reminders:"Reminders",recall:"Recall","web-leads":"Web leads"};
 function outbound(){
@@ -411,10 +540,13 @@ function system(){const J=SV.jobs,A=SV.audit;
 function flip(){const r=document.documentElement,dark=r.dataset.theme?r.dataset.theme==="dark":matchMedia("(prefers-color-scheme: dark)").matches;r.dataset.theme=dark?"light":"dark";try{localStorage.setItem("vd-theme",r.dataset.theme)}catch(e){}}
 try{const t=localStorage.getItem("vd-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}
 let lastView="";
-function render(){if(speaking&&window.speechSynthesis){speechSynthesis.cancel();speaking=false}const h=decodeURIComponent(location.hash.slice(1))||"overview";const [v,arg]=h.split("/");
-  const views={overview,calls,calendar:calendarView,ops,evals,voice,rules,integrations,kb,line,outbound,leads,platforms,system,call:()=>call(arg),out:()=>out(arg)};
-  document.getElementById("app").innerHTML=`<div class="banner">Demo on synthetic data: a made-up practice with two locations, recorded calls with synthetic voices, and a simulated week of callers. Calendar, rules, checks and API payloads are real code.</div>`+(views[v]||overview)();
-  nav(v);bindTips();tip.style.display="none";if(v==="call")wireAudio();if(v==="integrations")showReq(0);if(h!==lastView)window.scrollTo(0,0);lastView=h}
-window.addEventListener("hashchange",render);render();
+function render(keep){if(speaking&&window.speechSynthesis){speechSynthesis.cancel();speaking=false}const h=decodeURIComponent(location.hash.slice(1))||"desk";let [v,arg]=h.split("/");
+  const views={desk:()=>desk(arg),quality,hooks,overview,calls,calendar:calendarView,ops,evals,voice,rules,integrations,kb,line,outbound,leads,platforms,system,call:()=>call(arg),out:()=>out(arg)};
+  if(!views[v])v="desk";
+  const d=new Date(NOW+":00");
+  document.getElementById("app").innerHTML=`<div class="clockbar"><span class="pulse"></span><span>Line open · <b>${d.toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric"})}, ${hm(NOW)}</b> at Maple Street Dental</span><span class="note">· demo clock, synthetic callers</span></div>`+views[v]();
+  nav(v);bindTips();tip.style.display="none";if(v==="call")wireAudio();if(v==="integrations")showReq(0);if(h.split("/")[0]!==lastView.split("/")[0]&&keep!==true)window.scrollTo(0,0);lastView=h;if(G>=0)setTimeout(showCoach,30)}
+window.addEventListener("hashchange",()=>render());render();
+try{if(!location.hash&&!localStorage.getItem("vd-guide"))setTimeout(()=>guide(0),400)}catch(e){}
 </script></body></html>
 """

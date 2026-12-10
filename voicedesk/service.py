@@ -470,7 +470,7 @@ class Service:
             return rows
         return W.ordered(rows, self._local_now()) + ([c for c in rows if c["state"] == "done"] if not state else [])
 
-    def work_callback(self, who, cbid, action, note="", expect_version=None):
+    def work_callback(self, who, cbid, action, note="", expect_version=None, at=None):
         self._need(who, "callbacks.work", f"callback:{cbid}")
         row = self.s.get("callbacks", cbid)
         if row is None:
@@ -488,7 +488,7 @@ class Service:
                 raise ValueError("callback is already done")
             if cur["state"] == "claimed" and cur.get("claimed_by") != who and self._role(who) != "Practice manager":
                 self._deny(who, "callbacks.work", f"callback:{cbid}", f"{self.roles.user(cur['claimed_by'])['name']} is calling this person")
-            cur |= {"state": "done", "done_by": who, "note": note, "done_at": self._local_now().strftime("%Y-%m-%dT%H:%M")}
+            cur |= {"state": "done", "done_by": who, "note": note, "done_at": at or self._local_now().strftime("%Y-%m-%dT%H:%M")}
         elif action == "release":
             if cur["state"] != "claimed":
                 raise ValueError(f"callback is {cur['state']}")
@@ -645,6 +645,8 @@ class Service:
                 "audit": self.audit.entries(limit=300), "audit_ok": self.audit.verify(), "integrations": self.integrations(),
                 "roles": self.roles.matrix(), "users": self.roles.users,
                 "settings": {k: ("(set)" if k in SECRET.values() else self.s.setting(k)) for k in DEFAULT_SETTINGS},
+                "review": [{"id": c["id"], "review": c["review"], "location": c["location"], "at": c["at"]} for c in self.s.list("calls", limit=100000) if c["review"]],
+                "limits": {k: list(v) for k, v in LIMITS.items()}, "event_types": list(EVENTS),
                 "queue_view": getattr(self, "queue_view", None), "schema_version": self.s.schema_version(), "keys": self.keys.list(), "subscriptions": self.subscriptions(),
                 "webhook_events": self.hooks.recent(100), "callbacks": [{k: v for k, v in c.items() if k != "events"} for c in self.callbacks("omar")],
                 "quality": self.quality(), "alerts": [dict(c) for c in self.adapters["slack"].calls],
@@ -668,7 +670,8 @@ def inbound_week(svc, calls, tick):
     for cb in svc.callbacks("rosa", state="open"):
         if cb["due"] < "2026-11-20T17:00":
             svc.work_callback("rosa", cb["id"], "claim")
-            svc.work_callback("rosa", cb["id"], "done", note="called back, sorted on the phone")
+            back = (datetime.strptime(cb["due"], "%Y-%m-%dT%H:%M") + timedelta(minutes=12)).strftime("%Y-%m-%dT%H:%M")
+            svc.work_callback("rosa", cb["id"], "done", note="called back, sorted on the phone", at=back)
     for day in sorted({c["at"][:10] for c, _ in calls}):
         svc.check_quality(day)
     svc.jobs.run_due()
