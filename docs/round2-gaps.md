@@ -23,7 +23,7 @@ Left out on purpose: multi-tenant workspaces (one dental group with two practice
 ## Tonight's plan
 1. Persist inbound calls: a call record per call (transcript, outcome, booking, hand-off, latency, review flags), stored through the service from the recorded calls, the simulated week and the live webhook; call endpoints with paging, filters and search.
 2. Callback queue: callbacks become records with a priority decided in code (emergency, upset caller, promised time), claim and close with version checks, and an SLA watch job that escalates a missed promise once.
-3. Versioned migrations, API keys, rate limits, webhook de-duplication by event id with an age check, settings endpoint with range checks.
+3. Versioned migrations, API keys, rate limits, webhook de-duplication by event id (Twilio signs no timestamp, so there is no age check on incoming events; outgoing ones carry a signed timestamp), settings endpoint with range checks.
 4. Outgoing webhooks (signed, retried as jobs) and a Slack alert adapter for hand-offs, missed callbacks and drift.
 5. Quality drift watch: each day's hand-off rate, noisy-line rate, booking rate and p90 answer time against the trailing baseline, with the calls behind a spike; evals with planted drift.
 6. CSV exports, a worker command, Docker Compose service; the demo's landing page becomes the front desk's work queue, with a first-run guide and the new parts visible.
