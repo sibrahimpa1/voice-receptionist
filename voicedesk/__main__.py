@@ -1,6 +1,8 @@
 """python -m voicedesk demo     recorded calls + a simulated week + the regression suite; builds site/
 python -m voicedesk call C-105  print one call turn by turn (C-1xx recorded, W-1xxx simulated)
-python -m voicedesk evals      compare prompt v1 and v2 on the regression suite"""
+python -m voicedesk evals      compare prompt v1 and v2 on the regression suite
+python -m voicedesk worker     run the background jobs: callback SLA checks, daily quality check, Slack alerts,
+                               outgoing webhooks, outbound calls (--once for one tick, as in CI)"""
 from __future__ import annotations
 
 import argparse
@@ -19,12 +21,37 @@ def _print_call(c: dict):
     print(f"\noutcome: {c['outcome']} · summary ({c['summary_source']}): {c['summary']}")
 
 
+def worker(once: bool, every: float) -> int:
+    """Each tick: queue the scheduled checks (idempotent per slot), then run whatever is due."""
+    import os
+    import sys
+    import time
+
+    from .platform import logs
+    from .platform.store import Store
+    from .service import Service
+
+    logs.setup(stream=sys.stdout)
+    svc = Service(Store(os.environ.get("VOICE_DB", "var/voice.db")))
+    while True:
+        svc.schedule()
+        ran = svc.jobs.run_due()
+        print(json.dumps({"tick": True, "ran": ran, "jobs": svc.jobs.counts()}, default=str), flush=True)
+        if once:
+            return 0
+        time.sleep(every)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="voicedesk")
-    ap.add_argument("cmd", choices=["demo", "call", "evals"])
+    ap.add_argument("cmd", choices=["demo", "call", "evals", "worker"])
+    ap.add_argument("--once", action="store_true")
+    ap.add_argument("--every", type=float, default=30.0)
     ap.add_argument("id", nargs="?")
     ap.add_argument("--site", default="site/index.html")
     args = ap.parse_args(argv)
+    if args.cmd == "worker":
+        return worker(args.once, args.every)
     data = run_all()
     if args.cmd == "call":
         _print_call(next(x for x in data["day"]["calls"] + data["week"]["calls"] if x["id"] == args.id))

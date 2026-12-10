@@ -187,3 +187,74 @@ def test_demo_run_shows_the_new_parts():
     assert snap["queue_view"]["rows"] and any(r.get("escalated") for r in snap["queue_view"]["rows"])
     assert any(e["outcome"] == "duplicate" for e in snap["webhook_events"])
     assert any(k["revoked_at"] for k in snap["keys"])
+
+
+fastapi = pytest.importorskip("fastapi")
+
+
+def _client(svc):
+    from fastapi.testclient import TestClient
+
+    from voicedesk.api import make_app
+    return TestClient(make_app(svc))
+
+
+def test_api_calls_callbacks_and_if_match():
+    svc, _ = clocked()
+    svc.record_call(call("C-1", "2026-11-20T10:00", "booked"), "Downtown")
+    cb = _with_callback(svc)
+    c = _client(svc)
+    assert c.get("/api/calls").status_code == 401
+    r = c.get("/api/calls?outcome=booked", headers={"X-User": "ivy"}).json()
+    assert r["total"] == 1 and "events" not in r["items"][0]
+    assert c.get("/api/calls/C-1", headers={"X-User": "ivy"}).json()["events"] == []
+    assert c.get("/api/calls/C-404", headers={"X-User": "ivy"}).status_code == 404
+    q = c.get("/api/callbacks?state=open", headers={"X-User": "rosa"}).json()
+    assert q[0]["id"] == cb["id"]
+    ok = c.post(f"/api/callbacks/{cb['id']}/claim", headers={"X-User": "rosa", "If-Match": str(cb["version"])})
+    assert ok.status_code == 200
+    late = c.post(f"/api/callbacks/{cb['id']}/claim", headers={"X-User": "helen", "If-Match": str(cb["version"])})
+    assert late.status_code == 409
+    assert c.post(f"/api/callbacks/{cb['id']}/done", headers={"X-User": "ivy"}, json={"note": "x"}).status_code == 403
+    assert c.post(f"/api/callbacks/{cb['id']}/done", headers={"X-User": "rosa"}, json={"note": "booked"}).json()["state"] == "done"
+
+
+def test_api_keys_limits_settings_and_exports():
+    svc, _ = clocked()
+    c = _client(svc)
+    k = c.post("/api/keys", headers={"X-User": "omar"}, json={"user": "forms", "label": "Website form"}).json()
+    assert c.get("/api/health").json()["schema_version"] == 3
+    assert c.post("/api/keys", headers={"X-User": "rosa"}, json={"user": "forms"}).status_code == 403
+    assert c.get("/api/calls", headers={"X-API-Key": k["key"]}).status_code == 403  # the form's account can only submit leads
+    c.delete(f"/api/keys/{k['id']}", headers={"X-User": "omar"})
+    assert c.get("/api/calls", headers={"X-API-Key": k["key"]}).status_code == 401
+    assert c.put("/api/settings/callback_grace_minutes", headers={"X-User": "omar"}, json={"value": 999}).status_code == 422
+    assert c.put("/api/settings/callback_grace_minutes", headers={"X-User": "omar"}, json={"value": 20}).json()["value"] == 20
+    assert c.get("/api/export/calls.csv", headers={"X-User": "rosa"}).status_code == 403
+    assert c.get("/api/export/callbacks.csv", headers={"X-User": "helen"}).headers["content-type"].startswith("text/csv")
+    svc.limits.per_minute = 2
+    svc.limits.buckets.clear()
+    codes = [c.get("/api/callbacks", headers={"X-User": "ivy"}).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+
+
+def test_live_webhook_hands_finished_calls_to_the_service():
+    from fastapi.testclient import TestClient
+
+    from voicedesk.agent import ReplayModel, load_recordings
+    from voicedesk.clinic import load
+    from voicedesk.live import make_app as live_app
+    rec = next(r for r in load_recordings() if r["id"] == "C-104")
+    svc, _ = clocked()
+    clinic = load()
+    from datetime import datetime
+    app = live_app(model_factory=lambda sid: ReplayModel(rec), clinic=clinic, clock=lambda: datetime(2026, 11, 20, 12, 41),
+                   deliver_outbox=False, service=svc)
+    c = TestClient(app)
+    c.post("/voice", data={"CallSid": "CA1", "From": "+15555550142"})
+    for t in rec["turns"]:
+        c.post("/turn", data={"CallSid": "CA1", "SpeechResult": t["caller"], "Confidence": "0.95"})
+        if svc.s.get("calls", "CA1"):
+            break
+    stored = svc.call("ivy", "CA1")
+    assert stored["source"] == "live" and stored["outcome"] == "handoff"

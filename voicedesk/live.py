@@ -89,7 +89,9 @@ def twiml(say: str, gather: bool = True, dial: str | None = None, hangup: bool =
     return "".join(parts)
 
 
-def make_app(model_factory=None, clinic=None, clock=None, deliver_outbox: bool = True):
+def make_app(model_factory=None, clinic=None, clock=None, deliver_outbox: bool = True, service=None):
+    """service: a voicedesk.service.Service; when given, every finished call is stored there (calls list,
+    callback queue, hand-off alerts, outgoing webhooks), the same way the demo stores its calls."""
     from fastapi import FastAPI
     from fastapi.responses import Response
 
@@ -114,6 +116,9 @@ def make_app(model_factory=None, clinic=None, clock=None, deliver_outbox: bool =
         result = after_call(call, call.model)
         result["outbox"] = outbox(result, clinic.data)
         finished[call.id] = result
+        if service is not None:
+            service.record_call(result, clinic.data["location"], "live")
+            service.jobs.run_due()
         if deliver_outbox:
             threading.Thread(target=lambda: result.update(outbox=[deliver(e) for e in result["outbox"]]), daemon=True).start()
 

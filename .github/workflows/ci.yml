@@ -22,3 +22,4 @@ jobs:
       - run: pip install pytest "fastapi<0.130" "httpx<0.29"
       - run: python -m pytest -q
       - run: python -m voicedesk demo --site out/site/index.html
+      - run: VOICE_DB=out/worker.db python -m voicedesk worker --once
