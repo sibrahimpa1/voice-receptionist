@@ -457,3 +457,20 @@ def run_evals() -> dict:
             "avg_turns": round(sum(r["turns"] for r in rows) / len(rows), 2),
             "avg_seconds": round(sum(r["seconds"] for r in rows) / len(rows))}}
     return results
+
+
+def weekend_calls(seed: int = 21, version: str = "v2") -> list:
+    """Saturday and Sunday after the simulated week: the office is closed, so nobody can be put through
+    and these callers are promised a callback at Monday's opening."""
+    rng = random.Random(seed)
+    plan = [("downtown", "person", "2026-11-21T10:12"), ("eastside", "upset", "2026-11-21T15:40"), ("downtown", "silence", "2026-11-21T19:05"),
+            ("eastside", "spanish", "2026-11-22T11:26"), ("downtown", "person", "2026-11-22T17:48"), ("downtown", "emergency", "2026-11-22T21:30")]
+    out = []
+    for i, (loc, kind, at) in enumerate(plan):
+        c = load(loc)
+        sc = _scenario(rng, kind, at, f"W-{1201 + i}", c)
+        sc["from"] = sc["phone"]
+        r = run_sim(c, sc, version, seed=seed * 1000 + i)
+        r["location"] = c.data["location"]
+        out.append(r)
+    return out

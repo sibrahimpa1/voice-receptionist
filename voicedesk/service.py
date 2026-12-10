@@ -12,17 +12,23 @@ background jobs, with roles, approvals and a hash-chained audit log.
 """
 from __future__ import annotations
 
+import csv
+import io
+import json
 import logging
-from datetime import timedelta
+import os
+from datetime import datetime, timedelta
 
 from . import outbound as OB
 from . import providers as PV
+from . import watch as W
 from .clinic import Clinic, load as load_clinic, say_time
+from .platform.access import ApiKeys, RateLimit, WebhookLog, event_id, sign
 from .platform.adapters import Mock
 from .platform.audit import Audit
 from .platform.auth import Forbidden, Roles
 from .platform.jobs import Jobs, Permanent
-from .platform.store import Store
+from .platform.store import Conflict, Store
 
 log = logging.getLogger("voice")
 
@@ -34,20 +40,46 @@ PERMISSIONS = {
     "prompt.promote": ["Practice manager"],
     "errors.manage": ["Admin"],
     "settings.edit": ["Admin"],
+    "callbacks.work": ["Front desk", "Practice manager"],
+    "keys.manage": ["Admin"],
+    "webhooks.manage": ["Admin"],
+    "export": ["Practice manager", "Admin"],
     "read": ["Front desk", "Practice manager", "Admin", "Viewer"],
 }
 WORDS = {"campaign.draft": "draft campaigns", "campaign.approve": "approve campaigns", "campaign.start": "start campaigns",
          "lead.intake": "submit web leads", "prompt.promote": "promote a prompt version", "errors.manage": "manage the error queue",
-         "settings.edit": "change settings"}
+         "settings.edit": "change settings", "callbacks.work": "work the callback queue", "keys.manage": "manage API keys",
+         "webhooks.manage": "manage webhooks", "export": "export data"}
 USERS = {"rosa": {"name": "Rosa Mendes", "role": "Front desk"}, "helen": {"name": "Helen Okafor", "role": "Practice manager"},
          "omar": {"name": "Omar Haddad", "role": "Admin"}, "ivy": {"name": "Ivy Chen", "role": "Viewer"},
          "forms": {"name": "Website forms (service account)", "role": "Service"}}
 DEFAULT_SETTINGS = {"provider": "twilio", "window_start": 9, "window_end": 20, "max_attempts": 3, "spacing_hours": 4,
                     "prompt_version": "v1", "caller_id": "+15555550100",
-                    "twilio_auth_token": "demo-twilio-token", "vapi_secret": "demo-vapi-secret", "retell_api_key": "demo-retell-key"}
+                    "twilio_auth_token": "demo-twilio-token", "vapi_secret": "demo-vapi-secret", "retell_api_key": "demo-retell-key",
+                    "callback_grace_minutes": 30, "drift_min_days": 3, "rate_per_minute": 120, "alert_channel": "#front-desk"}
+LIMITS = {"window_start": (0, 23), "window_end": (1, 24), "max_attempts": (1, 6), "spacing_hours": (1, 48),
+          "callback_grace_minutes": (5, 240), "drift_min_days": (2, 14), "rate_per_minute": (10, 10000)}
+EVENTS = ("call.handoff", "callback.created", "callback.overdue", "booking.created", "quality.drift")
 SECRET = {"twilio": "twilio_auth_token", "vapi": "vapi_secret", "retell": "retell_api_key"}
 ENV = {"twilio": ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"], "vapi": ["VAPI_API_KEY", "VAPI_PHONE_NUMBER_ID"], "retell": ["RETELL_API_KEY"],
-       "calendar": ["GOOGLE_CALENDAR_TOKEN or CALCOM_API_KEY"], "hubspot": ["HUBSPOT_TOKEN"], "sms": ["TWILIO_AUTH_TOKEN"]}
+       "calendar": ["GOOGLE_CALENDAR_TOKEN or CALCOM_API_KEY"], "hubspot": ["HUBSPOT_TOKEN"], "sms": ["TWILIO_AUTH_TOKEN"],
+       "slack": ["SLACK_BOT_TOKEN"], "webhooks": ["(per subscription)"]}
+
+
+class Outbound(Mock):
+    """Outgoing webhooks (POST to the practice's own URLs). Mock: records each delivery; a URL can be told to fail."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.failing = {}
+
+    def call(self, op, **kw):
+        url = kw.get("url", "")
+        if self.failing.get(url):
+            self.failing[url] -= 1
+            super().call(op, **kw)
+            raise ConnectionError(f"{url} answered 502")
+        return super().call(op, **kw)
 
 
 class Idem(Mock):
@@ -82,7 +114,12 @@ class Service:
                     self.clinic.bookings.append(b)
                     self.appt[c["id"]] = b["id"]
         self.adapters = {"twilio": Mock("Twilio Voice"), "vapi": Mock("Vapi"), "retell": Mock("Retell AI"),
-                         "calendar": Idem("Google Calendar", "EVT"), "hubspot": Idem("HubSpot CRM", "NOTE"), "sms": Idem("Twilio SMS", "SM")}
+                         "calendar": Idem("Google Calendar", "EVT"), "hubspot": Idem("HubSpot CRM", "NOTE"), "sms": Idem("Twilio SMS", "SM"),
+                         "slack": Idem("Slack", "MSG"), "webhooks": Outbound("Outgoing webhooks")}
+        self.keys = ApiKeys(self.s, self.roles)
+        self.hooks = WebhookLog(self.s)
+        self.limits = RateLimit(self.s.clock, per_minute=int(os.environ.get("VOICE_RATE_PER_MINUTE") or 120))
+        self.allow_user_header = os.environ.get("VOICE_AUTH") != "keys"
         for k, v in DEFAULT_SETTINGS.items():
             if self.s.setting(k) is None:
                 self.s.set_setting(k, v)
@@ -99,6 +136,29 @@ class Service:
         def sms(p, job):
             r = self.adapters["sms"].call("messages.create", key=p["key"], to=p["to"])
             return {"sid": r["ref"]}
+
+        @self.jobs.handler("slack.alert")
+        def slack(p, job):
+            r = self.adapters["slack"].call("chat.postMessage", key=p["key"], channel=p["channel"], text=p["text"])
+            return {"ts": r["ref"]}
+
+        @self.jobs.handler("webhook.deliver")
+        def deliver(p, job):
+            sub = self.s.x("SELECT * FROM subscriptions WHERE id=?", (p["sub"],)).fetchone()
+            if sub is None or sub["disabled_at"]:
+                raise Permanent("subscription removed")
+            body = json.dumps({"id": p["id"], "event": p["event"], "data": p["data"]}, sort_keys=True).encode()
+            ts = str(int(self.s.clock()))
+            return self.adapters["webhooks"].call("post", url=sub["url"], body=body.decode(), headers={
+                "X-Switchboard-Event": p["event"], "X-Switchboard-Timestamp": ts, "X-Switchboard-Signature": sign(sub["secret"], ts, body)})
+
+        @self.jobs.handler("callbacks.sla")
+        def sla(p, job):
+            return self.check_callbacks()
+
+        @self.jobs.handler("quality.daily")
+        def quality(p, job):
+            return self.check_quality(p["day"])
 
     # ---------- helpers ----------
     def _role(self, who):
@@ -296,8 +356,12 @@ class Service:
     # ---------- platform webhooks ----------
     def webhook(self, provider, headers, body, url=""):
         if not PV.verify(provider, self.s.setting(SECRET[provider]), headers, body, url):
+            self.hooks.log(provider, event_id(provider, headers, body), "rejected", "bad signature")
             self.audit.record(provider, "webhook.rejected", f"provider:{provider}", {"why": "bad signature"}, role="Service")
             raise PermissionError("bad signature")
+        eid = event_id(provider, headers, body)
+        if not self.hooks.once(provider, eid):
+            return {"duplicate": True, "event_id": eid}
         evs = PV.normalize(provider, body)
         for e in evs:
             n = len(self.s.list("events", limit=10000)) + 1
@@ -319,6 +383,232 @@ class Service:
         self.audit.record(who, "prompt.promoted", f"prompt:{version}", {"from": cur, **gate}, role=self._role(who))
         return gate
 
+    # ---------- inbound calls ----------
+    def record_call(self, r, location, source="live"):
+        """Store a finished inbound call (from the live webhook, a recording or the simulator) and start
+        what it promised: a callback in the queue, a hand-off alert, webhooks for the practice's systems."""
+        cid = r["id"]
+        if self.s.get("calls", cid):
+            return self.s.get("calls", cid)
+        review = []
+        if r.get("mistakes"):
+            review.append(f"{len(r['mistakes'])} model mistake(s) caught by code")
+        if r.get("summary_problems"):
+            review.append("summary rewritten by code")
+        if W._noisy(r):
+            review.append("noisy line")
+        if any(e.get("barge_in") for e in r.get("events", [])):
+            review.append("caller cut in during the options")
+        ms = W._answer_ms(r)
+        rec = {"id": cid, "at": r["at"], "location": location, "source": source, "kind": r.get("kind"), "title": r.get("title"),
+               "outcome": r["outcome"], "caller_id": r.get("caller_id"), "lang": r.get("lang", "en"), "after_hours": bool(r.get("after_hours")),
+               "seconds": r.get("seconds"), "booking": r.get("booking"), "handoff": r.get("handoff"), "callback": r.get("callback"),
+               "summary": r.get("summary"), "summary_source": r.get("summary_source"), "review": review,
+               "answer_ms": {"median": sorted(ms)[len(ms) // 2] if ms else None, "max": max(ms) if ms else None},
+               "events": r.get("events", [])}
+        self.s.put("calls", cid, rec, status=r["outcome"])
+        if r.get("callback"):
+            cb = r["callback"]
+            n = self.s.counts("callbacks")
+            cbid = f"CB-{301 + sum(n.values())}"
+            reason = cb.get("reason")
+            row = {"id": cbid, "call": cid, "location": location, "phone": cb.get("phone"), "reason": reason, "priority": W.priority(reason),
+                   "due": cb["due"], "state": "open", "promised_at": r["at"]}
+            self.s.put("callbacks", cbid, row, status="open")
+            self.audit.record("agent", "callback.promised", f"callback:{cbid}", {"call": cid, "due": cb["due"], "priority": row["priority"]}, role="system")
+            self.emit("callback.created", {k: row[k] for k in ("id", "call", "location", "reason", "priority", "due")}, key=cbid)
+        if r.get("handoff"):
+            h = r["handoff"]
+            self.emit("call.handoff", {"call": cid, "location": location, "reason": h["reason"], "priority": h["priority"], "to": h["to"]}, key=cid)
+            if h["priority"] == "urgent":
+                self.jobs.enqueue("slack.alert", {"key": f"handoff:{cid}", "channel": self.s.setting("alert_channel"),
+                                                  "text": f"Urgent call {cid} at {location} ({h['reason'].replace('_', ' ')}) sent to {h['to']}"},
+                                  key=f"slack:handoff:{cid}")
+        if r.get("booking"):
+            b = r["booking"]
+            self.emit("booking.created", {"call": cid, "location": location, "booking": b.get("id"), "service": b.get("service"),
+                                          "start": b.get("start")}, key=cid)
+        return self.s.get("calls", cid)
+
+    def calls(self, who, outcome=None, location=None, q=None, review=False, day=None, limit=50, offset=0):
+        self._need(who, "read", "calls")
+        qq = (q or "").lower().strip()
+
+        def keep(c):
+            if location and c["location"].lower() != location.lower():
+                return False
+            if review and not c["review"]:
+                return False
+            if day and not c["at"].startswith(day):
+                return False
+            if qq:
+                text = " ".join([c["id"], c.get("summary") or "", c.get("title") or ""] + [e.get("text") or "" for e in c["events"]]).lower()
+                return all(w in text for w in qq.split())
+            return True
+        pg = self.s.page("calls", status=outcome, where=keep, limit=min(int(limit), 200), offset=int(offset))
+        pg["items"] = sorted(({k: v for k, v in c.items() if k not in ("events", "_version")} | {"version": c["_version"]} for c in pg["items"]),
+                             key=lambda c: c["at"], reverse=True)
+        return pg
+
+    def call(self, who, cid):
+        self._need(who, "read", f"call:{cid}")
+        c = self.s.get("calls", cid)
+        if c is None:
+            raise KeyError(cid)
+        return c
+
+    # ---------- callback queue ----------
+    def _local_now(self):
+        return datetime.strptime(OB.local(self._now(), -5).strftime("%Y-%m-%dT%H:%M"), "%Y-%m-%dT%H:%M")
+
+    def callbacks(self, who, state=None):
+        self._need(who, "read", "callbacks")
+        rows = [{k: v for k, v in c.items() if k != "_version"} | {"version": c["_version"]} for c in self.s.list("callbacks", limit=5000)]
+        if state:
+            rows = [c for c in rows if c["state"] == state]
+        if state == "done":
+            return rows
+        return W.ordered(rows, self._local_now()) + ([c for c in rows if c["state"] == "done"] if not state else [])
+
+    def work_callback(self, who, cbid, action, note="", expect_version=None):
+        self._need(who, "callbacks.work", f"callback:{cbid}")
+        row = self.s.get("callbacks", cbid)
+        if row is None:
+            raise KeyError(cbid)
+        if expect_version is not None and row["_version"] != expect_version:
+            who_has = f" ({self.roles.user(row['claimed_by'])['name']} {row['state']} it)" if row.get("claimed_by") else ""
+            raise Conflict(f"callback {cbid} changed since you loaded it{who_has}")
+        cur = {k: v for k, v in row.items() if not k.startswith("_")}
+        if action == "claim":
+            if cur["state"] != "open":
+                raise ValueError(f"callback is {cur['state']}" + (f" by {self.roles.user(cur['claimed_by'])['name']}" if cur.get("claimed_by") else ""))
+            cur |= {"state": "claimed", "claimed_by": who}
+        elif action == "done":
+            if cur["state"] == "done":
+                raise ValueError("callback is already done")
+            if cur["state"] == "claimed" and cur.get("claimed_by") != who and self._role(who) != "Practice manager":
+                self._deny(who, "callbacks.work", f"callback:{cbid}", f"{self.roles.user(cur['claimed_by'])['name']} is calling this person")
+            cur |= {"state": "done", "done_by": who, "note": note, "done_at": self._local_now().strftime("%Y-%m-%dT%H:%M")}
+        elif action == "release":
+            if cur["state"] != "claimed":
+                raise ValueError(f"callback is {cur['state']}")
+            cur |= {"state": "open", "claimed_by": None}
+        else:
+            raise KeyError(action)
+        version = self.s.put("callbacks", cbid, cur, status=cur["state"], expect_version=expect_version)
+        self.audit.record(who, f"callback.{action}", f"callback:{cbid}", {"note": note} if note else {}, role=self._role(who))
+        return cur | {"version": version}
+
+    def check_callbacks(self):
+        """Escalate every promised callback that is past due by more than the grace period, once."""
+        now, grace = self._local_now(), int(self.s.setting("callback_grace_minutes"))
+        rows = [{k: v for k, v in c.items() if not k.startswith("_")} for c in self.s.list("callbacks", limit=5000)]
+        out = []
+        for c in W.overdue(rows, now, grace):
+            c["escalated"] = now.strftime("%Y-%m-%dT%H:%M")
+            self.s.put("callbacks", c["id"], c, status=c["state"])
+            late = round((now - datetime.strptime(c["due"], "%Y-%m-%dT%H:%M")).total_seconds() / 60)
+            self.audit.record("system", "callback.overdue", f"callback:{c['id']}", {"late_minutes": late, "priority": c["priority"]}, role="system")
+            self.jobs.enqueue("slack.alert", {"key": f"overdue:{c['id']}", "channel": self.s.setting("alert_channel"),
+                                              "text": f"Callback {c['id']} ({c['priority']}, {c['location']}) promised for {c['due']} is {late} min late"},
+                              key=f"slack:overdue:{c['id']}")
+            self.emit("callback.overdue", {"id": c["id"], "call": c["call"], "priority": c["priority"], "late_minutes": late}, key=c["id"])
+            out.append(c["id"])
+        return {"escalated": out}
+
+    # ---------- quality drift ----------
+    def quality(self, who=None):
+        if who:
+            self._need(who, "read", "quality")
+        by_day = {}
+        for c in self.s.list("calls", limit=100000):
+            by_day.setdefault(c["at"][:10], []).append(c)
+        return W.drift(by_day, {"min_days": int(self.s.setting("drift_min_days"))})
+
+    def check_quality(self, day):
+        flagged = [r for r in self.quality() if r["day"] == day and r["flagged"]]
+        for r in flagged:
+            self.audit.record("system", "quality.drift", f"day:{day}", {"metric": r["metric"], "why": r["why"], "calls": r["calls"][:10]}, role="system")
+            self.jobs.enqueue("slack.alert", {"key": f"drift:{day}:{r['metric']}", "channel": self.s.setting("alert_channel"),
+                                              "text": f"{day}: {r['label']} {r['why']}. Calls: {', '.join(r['calls'][:6])}"},
+                              key=f"slack:drift:{day}:{r['metric']}")
+            self.emit("quality.drift", {"day": day, "metric": r["metric"], "value": r["value"], "baseline": r["baseline"], "calls": r["calls"]},
+                      key=f"{day}:{r['metric']}")
+        return {"day": day, "flagged": [r["metric"] for r in flagged]}
+
+    def schedule(self):
+        """What the worker runs on its tick: the callback SLA check every 5 minutes and yesterday's quality check once a day."""
+        now = self._local_now()
+        slot = now.strftime("%Y-%m-%dT%H:") + f"{now.minute // 5 * 5:02d}"
+        self.jobs.enqueue("callbacks.sla", {}, key=f"sla:{slot}")
+        day = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+        self.jobs.enqueue("quality.daily", {"day": day}, key=f"quality:{day}")
+
+    # ---------- outgoing webhooks ----------
+    def subscribe(self, who, url, events):
+        self._need(who, "webhooks.manage", "subscriptions")
+        if not url.startswith("https://"):
+            raise ValueError("webhook URLs must use https")
+        bad = [e for e in events if e not in EVENTS]
+        if bad or not events:
+            raise ValueError(f"unknown events {bad}; choose from {list(EVENTS)}")
+        secret = "whsec_" + self.keys.token(18)
+        cur = self.s.x("INSERT INTO subscriptions (url, events, secret, created_by, created_at) VALUES (?,?,?,?,?)",
+                       (url, json.dumps(sorted(events)), secret, who, self.s.clock()))
+        self.audit.record(who, "webhook.subscribed", f"subscription:{cur.lastrowid}", {"url": url, "events": sorted(events)}, role=self._role(who))
+        return {"id": cur.lastrowid, "url": url, "events": sorted(events), "secret": secret}
+
+    def unsubscribe(self, who, sub_id):
+        self._need(who, "webhooks.manage", f"subscription:{sub_id}")
+        if self.s.x("UPDATE subscriptions SET disabled_at=? WHERE id=? AND disabled_at IS NULL", (self.s.clock(), sub_id)).rowcount != 1:
+            raise KeyError(sub_id)
+        self.audit.record(who, "webhook.unsubscribed", f"subscription:{sub_id}", {}, role=self._role(who))
+
+    def subscriptions(self):
+        return [dict(r, events=json.loads(r["events"]), secret=r["secret"][:9] + "…") for r in self.s.x("SELECT * FROM subscriptions ORDER BY id")]
+
+    def emit(self, event, data, key):
+        """Queue one signed delivery per active subscription; the key makes a repeat of the same event a no-op."""
+        for sub in self.s.x("SELECT id, events FROM subscriptions WHERE disabled_at IS NULL").fetchall():
+            if event in json.loads(sub["events"]):
+                eid = f"{event}:{key}"
+                self.jobs.enqueue("webhook.deliver", {"sub": sub["id"], "event": event, "id": eid, "data": data},
+                                  key=f"wh:{sub['id']}:{eid}", max_attempts=5)
+
+    # ---------- keys and exports ----------
+    def create_key(self, who, user, label):
+        self._need(who, "keys.manage", "keys")
+        k = self.keys.create(user, label, who)
+        self.audit.record(who, "key.created", f"key:{k['id']}", {"user": user, "label": label}, role=self._role(who))
+        return k
+
+    def revoke_key(self, who, key_id):
+        self._need(who, "keys.manage", f"key:{key_id}")
+        if not self.keys.revoke(key_id):
+            raise KeyError(key_id)
+        self.audit.record(who, "key.revoked", f"key:{key_id}", {}, role=self._role(who))
+
+    def export_csv(self, who, what):
+        self._need(who, "export", f"export:{what}")
+        if what == "calls":
+            rows = [{"id": c["id"], "at": c["at"], "location": c["location"], "outcome": c["outcome"], "caller_id": c.get("caller_id") or "",
+                     "handoff": (c.get("handoff") or {}).get("reason", ""), "booking": (c.get("booking") or {}).get("start", ""),
+                     "review": "; ".join(c["review"]), "summary": c.get("summary") or ""} for c in self.s.list("calls", limit=100000)]
+        elif what == "callbacks":
+            rows = [{k: c.get(k, "") or "" for k in ("id", "call", "location", "priority", "reason", "due", "state", "claimed_by", "done_by", "escalated", "note")}
+                    for c in self.s.list("callbacks", limit=100000)]
+        elif what == "audit":
+            rows = [{k: e[k] for k in ("seq", "actor", "role", "action", "target")} for e in self.audit.entries(limit=100000)]
+        else:
+            raise KeyError(what)
+        self.audit.record(who, "export", f"export:{what}", {"rows": len(rows)}, role=self._role(who))
+        buf = io.StringIO()
+        if rows:
+            w = csv.DictWriter(buf, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+        return buf.getvalue()
+
     # ---------- operations ----------
     def error_action(self, who, job_id, what):
         self._need(who, "errors.manage", f"job:{job_id}")
@@ -329,6 +619,16 @@ class Service:
         self._need(who, "settings.edit", key)
         if key not in DEFAULT_SETTINGS:
             raise KeyError(key)
+        if key in LIMITS:
+            lo, hi = LIMITS[key]
+            try:
+                value = int(value)
+            except (TypeError, ValueError):
+                raise ValueError(f"{key} must be a whole number")
+            if not lo <= value <= hi:
+                raise ValueError(f"{key} must be between {lo} and {hi}")
+        if key == "provider" and value not in SECRET:
+            raise ValueError(f"provider must be one of {sorted(SECRET)}")
         old = self.s.setting(key)
         self.s.set_setting(key, value)
         hide = key in SECRET.values()
@@ -344,10 +644,37 @@ class Service:
                 "events": [clean(r) for r in self.s.list("events")], "jobs": self.jobs.list(limit=300), "job_counts": self.jobs.counts(),
                 "audit": self.audit.entries(limit=300), "audit_ok": self.audit.verify(), "integrations": self.integrations(),
                 "roles": self.roles.matrix(), "users": self.roles.users,
-                "settings": {k: ("(set)" if k in SECRET.values() else self.s.setting(k)) for k in DEFAULT_SETTINGS}}
+                "settings": {k: ("(set)" if k in SECRET.values() else self.s.setting(k)) for k in DEFAULT_SETTINGS},
+                "queue_view": getattr(self, "queue_view", None), "schema_version": self.s.schema_version(), "keys": self.keys.list(), "subscriptions": self.subscriptions(),
+                "webhook_events": self.hooks.recent(100), "callbacks": [{k: v for k, v in c.items() if k != "events"} for c in self.callbacks("omar")],
+                "quality": self.quality(), "alerts": [dict(c) for c in self.adapters["slack"].calls],
+                "deliveries": [dict(c) for c in self.adapters["webhooks"].calls]}
 
 
-def demo_run(path=":memory:", evals=None):
+def inbound_week(svc, calls, tick):
+    """The week's inbound calls, as the live webhook would have stored them, and Monday morning's queue."""
+    import base64
+    import random
+    rnd = random.Random(11)  # the recorded demo is rebuilt in CI and must come out the same
+    svc.keys.token = lambda n: base64.urlsafe_b64encode(bytes(rnd.randrange(256) for _ in range(n))).rstrip(b"=").decode()
+    svc.subscribe("omar", "https://hooks.maplestreet.example/switchboard", list(EVENTS))
+    svc.adapters["webhooks"].failing["https://hooks.maplestreet.example/switchboard"] = 1
+    svc.create_key("omar", "forms", "Website booking form")
+    old = svc.create_key("omar", "ivy", "Reporting spreadsheet (replaced)")
+    svc.revoke_key("omar", old["id"])
+    for c, source in sorted(calls, key=lambda x: x[0]["at"]):
+        svc.record_call(c, c.get("location") or "Downtown", source)
+    # the front desk worked the week's callbacks; the ones promised for Friday evening onward are still open
+    for cb in svc.callbacks("rosa", state="open"):
+        if cb["due"] < "2026-11-20T17:00":
+            svc.work_callback("rosa", cb["id"], "claim")
+            svc.work_callback("rosa", cb["id"], "done", note="called back, sorted on the phone")
+    for day in sorted({c["at"][:10] for c, _ in calls}):
+        svc.check_quality(day)
+    svc.jobs.run_due()
+
+
+def demo_run(path=":memory:", evals=None, calls=None):
     """Monday at the Downtown practice: three campaigns drafted and approved (and one approval refused),
     calls held until each callee's calling window opens, a Twilio outage that recovers, voicemails
     with nothing clinical in them, a dead number parked in the error queue, web leads called within
@@ -363,6 +690,29 @@ def demo_run(path=":memory:", evals=None):
     clock = [1795438800.0]  # 2026-11-23 08:00 Eastern (13:00 UTC), a Monday
     svc = Service(Store(path, clock=lambda: clock[0]))
     tick = lambda s: clock.__setitem__(0, clock[0] + s)  # noqa: E731
+    if calls is None:
+        from .evals import run_all
+        data = run_all()
+        calls = [(c, "recorded") for c in data["day"]["calls"]] + [(c, "simulated") for c in data["week"]["calls"]]
+    from .sim import weekend_calls
+    calls = list(calls) + [(c, "simulated") for c in weekend_calls()]
+    inbound_week(svc, calls, tick)
+    # 08:00 Monday: one urgent callback taken at once; a second person's click on the same row is refused
+    queue = svc.callbacks("rosa", state="open")
+    if queue:
+        first = queue[0]
+        svc.work_callback("rosa", first["id"], "claim", expect_version=first["version"])
+        try:
+            svc.work_callback("helen", first["id"], "claim", expect_version=first["version"])
+        except Conflict as e:
+            log.info("claim refused", extra={"ctx": {"who": "helen", "why": str(e)}})
+        svc.work_callback("rosa", first["id"], "done", note="called back: wanted to talk about the bill, sorted")
+    if len(queue) > 1:
+        svc.work_callback("helen", queue[1]["id"], "claim")
+    svc.schedule()
+    svc.jobs.run_due()
+    smp0 = PV.samples()
+    svc.webhook("vapi", {"x-vapi-secret": svc.s.setting("vapi_secret")}, smp0["vapi"])  # the same event twice: Vapi retried
     svc.draft_campaigns("helen")
     try:
         svc.approve("rosa", "recall")
@@ -381,6 +731,16 @@ def demo_run(path=":memory:", evals=None):
         for c in leads:
             if not svc.s.get("contacts", c["id"]) and OB.utc(c["submitted"]) <= svc._now():
                 svc.lead_in("forms", c["id"])
+        if clock[0] < 1795438800.0 + 3 * 3600:  # the morning's callback SLA checks
+            svc.schedule()
+        if clock[0] == 1795438800.0 + 90 * 60:  # 09:30: Rosa takes the silent line from Saturday evening
+            silent = [c for c in svc.callbacks("rosa", state="open") if c["reason"] == "silence"]
+            if silent:
+                svc.work_callback("rosa", silent[0]["id"], "claim", expect_version=silent[0]["version"])
+        if clock[0] == 1795438800.0 + 110 * 60:  # what the front desk's queue looks like at 09:50
+            svc.queue_view = {"at": svc._local_now().strftime("%Y-%m-%dT%H:%M"), "rows": svc.callbacks("rosa")}
+        if clock[0] == 1795438800.0 + 40 * 60 and len(queue) > 1:
+            svc.work_callback("helen", queue[1]["id"], "done", note="left a voicemail and texted the booking link")
         svc.jobs.run_due()
         tick(300)
     for j in svc.jobs.list("dead"):
