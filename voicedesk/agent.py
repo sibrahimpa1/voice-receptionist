@@ -74,6 +74,7 @@ class Call:
                       "awaiting_confirm": False, "awaiting_cancel": False, "mode": "book", "existing": None, "keypad": False}
         self.events: list = []
         self.outcome, self.handoff, self.booking, self.callback = None, None, None, None
+        self.changes = []  # every change made to the calendar in this call, in order: {"outcome", "booking"}
         self.done = False
         self.n = -1
         self.silences = self.low_conf = self.model_failures = 0
@@ -122,6 +123,7 @@ class Call:
     def _turn(self, caller: str, meta: dict) -> str:
         if self.events[-1].get("silence"):
             return self._silence()
+        self.silences = 0  # only pauses in a row count
         if meta.get("digits"):
             d = str(meta["digits"])
             return self._identity(d) if self.verify and len(d) > 1 else self._keypad(d)
@@ -141,6 +143,7 @@ class Call:
         conf = meta.get("confidence")
         if conf is not None and conf < guard.LOW_CONFIDENCE:
             return self._low_confidence(conf)
+        self.low_conf = 0
         own = F.match(self.flow, caller)
         if own:
             self._rule(own, f"caller's words matched the route “{F.name(self.flow, own)}”", "handoff")
@@ -154,6 +157,8 @@ class Call:
             return pre["say"]
         if self.verify:
             return self._identity(caller)
+        if guard.is_no(caller):  # a later yes is about something else
+            self.state.update({"awaiting_confirm": False, "awaiting_cancel": False})
         t0 = time.perf_counter()
         try:
             action = self.model.next(self.state, caller, self.n)
@@ -301,7 +306,7 @@ class Call:
                                 "2 for our hours and address, or 0 to speak to the front desk.")
 
     def _keypad(self, d: str) -> str:
-        self._tool("keypad", {"digits": d}, {"1": "book", "2": "hours and address", "0": "front desk"}.get(d, "unknown key"), ok=d in "120")
+        self._tool("keypad", {"digits": d}, {"1": "book", "2": "hours and address", "0": "front desk"}.get(d, "unknown key"), ok=d in ("1", "2", "0"))
         if d == "1":
             self.state["mode"] = "book"
             return self._agent_text("Sure. Is it for a cleaning, a new patient exam, a filling or a whitening consultation?")
@@ -329,6 +334,17 @@ class Call:
 
     # ---------- fields ----------
     def _fields(self, f: dict):
+        s = self.state
+        if s["mode"] != "book":  # moving or cancelling: name, number and visit come from the visit itself
+            return
+        before = {k: s[k] for k in ("name", "phone", "service")}
+        self._take(f)
+        if s["service"] != before["service"]:
+            s.update({"offered": [], "chosen": None, "awaiting_confirm": False})  # those times were for another visit
+        elif (s["name"], s["phone"]) != (before["name"], before["phone"]):
+            s["awaiting_confirm"] = False  # read back again with what they just said
+
+    def _take(self, f: dict):
         if f.get("name"):
             self.state["name"] = f["name"].strip()
         if f.get("service") in self.clinic.data["services"]:
@@ -344,14 +360,17 @@ class Call:
 
     # ---------- tools ----------
     def _offer(self, slots: list) -> str:
-        self.state["offered"] = slots
+        self.state.update({"offered": slots, "chosen": None, "awaiting_confirm": False})
         if not slots:
             return "I'm sorry, I don't see anything open in the next two weeks. Shall I have the office call you back?"
         parts = [f"{say_time(s['start'])} with {self.clinic.provider_name(s['provider'])}" for s in slots]
         return "I have " + "; ".join(f"option {i + 1}, {p}" for i, p in enumerate(parts)) + ". Which one works best?"
 
     def _t_find_slots(self, args, action, caller):
-        service = args.get("service") or self.state["service"]
+        s = self.state
+        if s["mode"] == "cancel" and s["existing"]:  # they asked for other times instead of cancelling
+            s.update({"mode": "reschedule", "awaiting_cancel": False})
+        service = s["existing"]["service"] if s["existing"] else args.get("service") or s["service"]
         if service not in self.clinic.data["services"]:
             self._rule("unknown_service", f"'{service}'", "asked again")
             self._agent("Is this for a cleaning, a new patient exam, a filling or a whitening consultation?", "rule")
@@ -375,7 +394,7 @@ class Call:
         start = args.get("start")
         offered = self.state["offered"]
         pick = None
-        if self.state["service"] is None:
+        if self.state["service"] is None or not offered:
             return self._t_find_slots({}, action, caller)
         if isinstance(opt, int) and not isinstance(opt, bool) and 1 <= opt <= len(offered):
             pick = offered[opt - 1]
@@ -411,6 +430,11 @@ class Call:
 
     def _t_book(self, args, action, caller):
         s = self.state
+        if not s["chosen"] and not s["offered"]:
+            if s["service"] and not self.changes:
+                return self._t_find_slots({}, {}, caller)
+            if self.changes and self.changes[-1]["outcome"] != "cancelled":  # a second yes to a visit that is already booked
+                return self._agent_text(f"You're all set for {say_time(self.booking['start'])}. Is there anything else?")
         if s["chosen"] and not s["awaiting_confirm"]:
             return self._readback()
         if not (s["chosen"] and s["awaiting_confirm"] and guard.is_yes(caller)):
@@ -425,15 +449,20 @@ class Call:
                 b = self.clinic.book(s["service"], p["provider"], p["start"], s["name"], s["phone"])
         except ValueError as exc:
             self._tool("book", args, f"calendar refused: {exc}", ok=False)
-            slots = self.clinic.find_slots(s["service"])
+            slots = self.clinic.find_slots(s["service"], ignore=(s["existing"] or {}).get("id"))
             return self._agent_text("Sorry, that slot was just taken. " + self._offer(slots))
-        self.booking = b
-        self.outcome = "rescheduled" if s["mode"] == "reschedule" else "booked"
+        self._changed("rescheduled" if s["mode"] == "reschedule" else "booked", b)
         self._tool("book", args, f"{b['id']} saved in the calendar")
         lead = (action.get("say") or "").strip()
         text = f"You're all set for {say_time(b['start'])}. " + (lead or "We'll text you a reminder the day before.")
         self._agent(text, "rule + model")
         return text
+
+    def _changed(self, outcome: str, b: dict):
+        """The calendar was changed. The call goes on from a clean slate, so another request can't act on this visit's details."""
+        self.booking, self.outcome = b, outcome
+        self.changes.append({"outcome": outcome, "booking": dict(b)})
+        self.state.update({"offered": [], "chosen": None, "awaiting_confirm": False, "awaiting_cancel": False, "existing": None, "mode": "book"})
 
     def _agent_text(self, text: str) -> str:
         self._agent(text, "rule")
@@ -546,6 +575,8 @@ class Call:
 
     def _t_cancel(self, args, action, caller):
         s = self.state
+        if not s["existing"] and self.changes and self.changes[-1]["outcome"] == "cancelled":
+            return self._agent_text(f"Your appointment on {say_time(self.booking['start'])} is cancelled. Is there anything else?")
         if not s["existing"]:
             return self._agent_text("Sure. What's the phone number on the appointment?")
         if not (s["awaiting_cancel"] and guard.is_yes(caller)):
@@ -553,7 +584,7 @@ class Call:
             self._rule("booking_without_confirmation", "cancel was called before the caller confirmed", "asked to confirm instead")
             return self._cancel_readback()
         b = self.clinic.cancel(s["existing"]["id"])
-        self.booking, self.outcome = b, "cancelled"
+        self._changed("cancelled", b)
         self._tool("cancel", args, f"{b['id']} cancelled in the calendar")
         lead = (action.get("say") or "").strip()
         return self._agent_text(f"Done, your appointment on {say_time(b['start'])} is cancelled. " + (lead or "Call us any time to rebook."))

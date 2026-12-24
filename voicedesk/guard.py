@@ -15,13 +15,17 @@ EMERGENCY = AIRWAY + [
     r"\bhinchad[oa]s?\b", r"\bhinchazón\b", r"\bsangr(e|a|ando|ado)\b", r"\bdolor (muy )?(fuerte|severo|insoportable|terrible)\b",
     r"\bemergencia\b", r"\burgencia\b", r"\bse (me|le) (cayó|salió|rompió) (un|el) diente\b"]
 HUMAN = [r"\b(real|actual) person\b", r"\bhuman\b", r"\bspeak to (someone|somebody|a person|the office|reception)\b",
-         r"\btalk to (someone|somebody|a person)\b", r"\bmanager\b", r"\boperator\b"]
+         r"\b(talk|speak) (to|with) (someone|somebody|an? (live |real )?(person|agent))\b", r"\bmanager\b", r"\boperator\b",
+         r"\b(speak|talk|get|give|connect|transfer|put|want|need)\b.{0,25}\b(representative|receptionist|live (agent|person))\b",
+         r"^\W*(an? )?(representative|receptionist|agent)(,? please)?\W*$"]
 MEDICAL = [r"\bshould i take\b", r"\bantibiotic", r"\bibuprofen\b|\btylenol\b|\bpainkiller", r"\bdos(e|age)\b",
            r"\bprescri", r"\bis (it|this) (normal|infected|serious)\b", r"\bwhat should i do about\b"]
-ANGRY = [r"\bridiculous\b", r"\bfurious\b", r"\bterrible service\b", r"\bunacceptable\b", r"\bsue\b"]
+ANGRY = [r"\bridiculous\b", r"\bfurious\b", r"\bterrible service\b", r"\bunacceptable\b",
+         r"\b(i|we)('ll| will| could| might| can|('m| am|'re| are) (going to|gonna)) sue\b", r"\bsue (you|your|this (place|practice|office)|the (practice|office|dentist))\b"]
 YES = re.compile(r"\b(yes|yeah|yep|yup|correct|that'?s right|sounds good|that works|please do|go ahead|book it|perfect)\b", re.I)
 # A yes with any of these in it is not a clear yes: the change is read back again instead of made.
 NO = re.compile(r"\b(no|nope|nah|not|don'?t|wrong|actually|instead|wait|hold on|but)\b", re.I)
+PLAIN_NO = re.compile(r"^\W*(no|nope|nah)\b", re.I)
 NO_BUT_FINE = re.compile(r"\b(no (problem|worries|that'?s (right|correct|fine|good))|why not|not a problem|don'?t worry)\b", re.I)
 
 
@@ -40,12 +44,19 @@ EMERGENCY_SAY = ("That sounds like it needs to be seen today. I'm putting you th
 SPANISH_ONLY = re.compile(r"[ñáéíóú]|\b(no puedo|me ahogo|me cuesta|le cuesta|hinchad|sangr|dolor|emergencia|urgencia|diente)", re.I)
 
 
+# Said in passing, not reported: "it's not an emergency", "an emergency contact". Only these exact forms are set aside, and the
+# rest of the sentence is still checked, so "not an emergency, but my face is swollen" stays one.
+IN_PASSING = re.compile(r"(?<!\bif )\b(it'?s|it is|this is|that'?s) not an emergency\b|(?<!\bif )\b(it|this|that) (isn'?t|is not) an emergency\b|^\W*(no,? )?not an emergency\b"
+                        r"|\bno emergency\b|\bemergency contacts?\b|\bno es (una )?(emergencia|urgencia)\b", re.I)
+
+
 def emergency_in_english(text: str) -> bool:
     return not SPANISH_ONLY.search(text or "")
 
 
 def emergency(text: str) -> str | None:
     """'airway', 'urgent' or None. Checked first on every turn, in English and Spanish, however noisy the line."""
+    text = IN_PASSING.sub(" ", _plain(text))
     return "airway" if _any(AIRWAY, text) else "urgent" if _any(EMERGENCY, text) else None
 
 
@@ -69,6 +80,11 @@ def precheck(text: str) -> dict | None:
 def is_yes(text: str) -> bool:
     t = _plain(text)
     return bool(YES.search(t)) and not NO.search(NO_BUT_FINE.sub(" ", t))
+
+
+def is_no(text: str) -> bool:
+    """A plain no, first thing: the change that was read back is off the table."""
+    return bool(PLAIN_NO.search(NO_BUT_FINE.sub(" ", _plain(text))))
 
 
 def grounded(reply: str, source: str) -> list:

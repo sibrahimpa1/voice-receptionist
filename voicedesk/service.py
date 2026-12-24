@@ -25,7 +25,7 @@ from . import openings as OPN
 from . import outbound as OB
 from . import providers as PV
 from . import watch as W
-from .clinic import LOCATIONS, StoredClinic, load as load_clinic, local_time, normalize_phone, say_time
+from .clinic import LOCATIONS, StoredClinic, load as load_clinic, local_time, normalize_phone, say_time, to_utc
 from .delivery import Courier
 from .platform import netguard
 from .platform.access import ApiKeys, RateLimit, WebhookLog, event_id, sign
@@ -137,7 +137,8 @@ class Service:
         self.dnc = set(self.data["dnc"])
         self.clinics = {}
         for loc in LOCATIONS:
-            c = StoredClinic((seed or {}).get(loc) or load_clinic(loc).data, self.s)
+            base = load_clinic(loc).data
+            c = StoredClinic((seed or {}).get(base["location"]) or base, self.s)  # seeds go by the practice's name
             self.clinics[c.data["location"]] = c
         self.clinic = self.clinics["Downtown"]
         self._seed()
@@ -393,6 +394,8 @@ class Service:
             b = next(x for x in c.bookings if x["id"] == booking_id)
             if b.get("cancelled"):
                 raise ValueError("the visit is already cancelled")
+            if datetime.strptime(b["start"], "%Y-%m-%dT%H:%M") <= c.now:
+                raise ValueError("the visit has already started")
             c.cancel(booking_id)
             self.audit.record(who, "visit.cancelled", f"visit:{booking_id}", {"location": loc, "start": b["start"]}, role=self._role(who))
             return {"visit": booking_id, "opening": self._open_time(loc, b["provider"], b["start"], b["service"], booking_id)}
@@ -482,7 +485,7 @@ class Service:
             now = self._local_now()
             if not OFFER_HOURS[0] <= now.hour < OFFER_HOURS[1]:
                 at = now.replace(hour=OFFER_HOURS[0], minute=0) + timedelta(days=now.hour >= OFFER_HOURS[1])
-                self.jobs.enqueue("opening.offer", {"opening": oid}, key=f"offer:{oid}:{at:%Y%m%d}:{len(o['offers'])}", delay=(at - now).total_seconds())
+                self.jobs.enqueue("opening.offer", {"opening": oid}, key=f"offer:{oid}:{at:%Y%m%d}:{len(o['offers'])}", delay=(to_utc(at.strftime("%Y-%m-%dT%H:%M"), self.clinic.data["timezone"]) - self._now()).total_seconds())
                 return self._put_opening(o | {"waits_until": at.strftime("%Y-%m-%dT%H:%M")})
             g, ranked = self._ranked(o)
             if not ranked["fits"]:
@@ -674,7 +677,7 @@ class Service:
         st = self._state(contact_id)
         if not OB.in_window(now, c["tz"], cfg):  # the window closed while the job waited: move it
             at = OB.next_window(now, c["tz"], cfg)
-            self.jobs.enqueue("outbound.dial", {"campaign": cid, "contact": contact_id, "attempt": n}, key=f"dial:{contact_id}:{n}:moved",
+            self.jobs.enqueue("outbound.dial", {"campaign": cid, "contact": contact_id, "attempt": n}, key=f"dial:{contact_id}:{n}:moved:{at:%Y%m%d%H%M}",
                               delay=(at - now).total_seconds())
             return {"moved_to": at.strftime("%Y-%m-%dT%H:%MZ")}
         visit = next((b for b in self.clinic.refresh().bookings if b["id"] == self.appt.get(contact_id)), None) if cid == "reminders" else None
@@ -858,14 +861,14 @@ class Service:
                 self.jobs.enqueue("slack.alert", {"key": f"handoff:{cid}", "channel": self.s.setting("alert_channel"),
                                                   "text": f"Urgent call {cid} at {location} ({h['reason'].replace('_', ' ')}) sent to {h['to']}"},
                                   key=f"slack:handoff:{cid}")
-        if r.get("booking"):
-            b = r["booking"]
-            if r["outcome"] == "cancelled" and location in self.clinics:
+        for i, (outcome, b) in enumerate((c["outcome"], c["booking"]) for c in r.get("changes") or ([r] if r.get("booking") else [])):
+            if outcome == "cancelled" and location in self.clinics:
                 self._open_time(location, b["provider"], b["start"], b["service"], b["id"])
-            if r["outcome"] == "rescheduled" and b.get("previous_start") and location in self.clinics:
+            if outcome == "rescheduled" and b.get("previous_start") and location in self.clinics:
                 self._open_time(location, b.get("previous_provider") or b["provider"], b["previous_start"], b["service"], None)
-            self.emit("booking.created", {"call": cid, "location": location, "booking": b.get("id"), "service": b.get("service"),
-                                          "start": b.get("start")}, key=cid)
+            if outcome in ("booked", "rescheduled"):
+                self.emit("booking.created", {"call": cid, "location": location, "booking": b.get("id"), "service": b.get("service"),
+                                              "start": b.get("start")}, key=f"{cid}:{i}" if i else cid)
         return self.s.get("calls", cid)
 
     def queue_outbox(self, entries):
@@ -1199,6 +1202,19 @@ def morning(svc, minute):
         svc.text_reply(svc._opening(svc.second_opening)["offers"][-1]["phone"], "YES", "SM-demo-2")
 
 
+def without_clashes(seed):
+    """The reminder campaign's patients have their own visits on the Downtown calendar; a made-up visit at the same time gives way."""
+    if not seed or "Downtown" not in seed:
+        return seed
+    d = seed["Downtown"]
+    own = [x["appt"] for camp in OB.load()["campaigns"] for x in camp["contacts"] if x.get("appt")]
+    minutes = lambda b: d["services"][b["service"]]["minutes"] + d["buffer_minutes"]  # noqa: E731
+    at = lambda b: datetime.strptime(b["start"], "%Y-%m-%dT%H:%M")  # noqa: E731
+    clash = lambda a, b: a["provider"] == b["provider"] and at(a) < at(b) + timedelta(minutes=minutes(b)) and at(b) < at(a) + timedelta(minutes=minutes(a))  # noqa: E731
+    keep = [b for b in d["bookings"] if b.get("cancelled") or not any(clash(b, a) for a in own)]
+    return {**seed, "Downtown": {**d, "bookings": keep}}
+
+
 def demo_run(path=":memory:", evals=None, calls=None, seed=None):
     """Monday at the Downtown practice: three campaigns drafted and approved (and one approval refused),
     calls held until each callee's calling window opens, a Twilio outage that recovers, voicemails
@@ -1218,6 +1234,7 @@ def demo_run(path=":memory:", evals=None, calls=None, seed=None):
         calls = [(c, "sample") for c in data["day"]["calls"]] + [(c, "simulated") for c in data["week"]["calls"]]
         seed = {d["location"]: d for d in data["week"]["clinics"].values()}
     clock = [1795438800.0]  # 2026-11-23 08:00 Eastern (13:00 UTC), a Monday
+    seed = without_clashes(seed)
     svc = Service(Store(path, clock=lambda: clock[0]), demo=True, seed=seed)
     tick = lambda s: clock.__setitem__(0, clock[0] + s)  # noqa: E731
     from .sim import weekend_calls

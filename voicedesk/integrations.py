@@ -28,6 +28,15 @@ def _utc(start: str) -> str:
     return to_utc(start, TZ).strftime("%Y-%m-%dT%H:%M:00Z")  # daylight saving included
 
 
+def _changes(call: dict) -> list:
+    """Every calendar change of the call as its own small call, whatever the call itself ended as: a caller who books and then asks
+    for a person still has a visit."""
+    rows = call.get("changes")
+    if rows is None:
+        rows = [{"outcome": call["outcome"], "booking": call["booking"]}] if call.get("booking") else []
+    return [{**call, **c} for c in rows]
+
+
 def _calendar(call: dict, clinic: dict) -> list:
     b, out = call.get("booking"), []
     if not b or call["outcome"] not in ("booked", "rescheduled", "cancelled"):
@@ -75,7 +84,7 @@ def _sms(call: dict, clinic: dict) -> list:
         return []
     from .clinic import say_time
     when = say_time(b["start"])
-    text = {"booked": f"{clinic['name'].split(' (')[0]}: you're booked for {when}. Reply C to cancel.",
+    text = {"booked": f"{clinic['name'].split(' (')[0]}: you're booked for {when}. Call us to change or cancel.",
             "rescheduled": f"{clinic['name'].split(' (')[0]}: your visit is moved to {when}.",
             "cancelled": f"{clinic['name'].split(' (')[0]}: your visit on {when} is cancelled. Call us to rebook."}[call["outcome"]]
     return [{"system": "Twilio SMS", "action": "send text", "method": "POST",
@@ -108,7 +117,8 @@ def _crm(call: dict, clinic: dict) -> list:
 
 
 def outbox(call: dict, clinic: dict) -> list:
-    entries = _calendar(call, clinic) + _crm(call, clinic) + _sms(call, clinic)
+    done = _changes(call)
+    entries = [e for c in done for e in _calendar(c, clinic)] + _crm(call, clinic) + [e for c in done for e in _sms(c, clinic)]
     for e in entries:
         e["status"] = "ready" if token(e["system"]) else "dry run"
         e["call_id"] = call["id"]

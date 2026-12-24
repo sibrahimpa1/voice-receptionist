@@ -51,6 +51,7 @@ def check_summary(text: str, call) -> list:
 
 def code_summary(call) -> str:
     s, b = call.state, call.booking
+    s = {**s, "service": (b or {}).get("service") or s["service"] or "visit", "name": (b or {}).get("patient") or s["name"]}
     if call.outcome in ("booked", "rescheduled") and b:
         verb = "Moved" if call.outcome == "rescheduled" else "Booked"
         return f"{verb} {s['service'].replace('_', ' ')} for {s['name']} on {say_time(b['start'])}."
@@ -71,7 +72,7 @@ def after_call(call, model) -> dict:
     problems = check_summary(text, call)
     return {"id": call.id, "at": call.at, "identity": call.level, "location": call.clinic.data.get("location", ""), "caller_id": call.caller_id,
             "after_hours": not call.clinic.is_open(),
-            "lang": call.lang, "outcome": call.outcome, "handoff": call.handoff, "booking": call.booking, "callback": call.callback,
+            "lang": call.lang, "outcome": call.outcome, "handoff": call.handoff, "booking": call.booking, "changes": call.changes, "callback": call.callback,
             "events": call.events, "crm": crm_note(call),
             "summary": text if not problems else code_summary(call),
             "summary_source": "model, checked" if not problems else "code (model summary rejected)",

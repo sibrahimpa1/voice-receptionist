@@ -150,12 +150,16 @@ class Clinic:
         return o <= at.time() < c
 
     def next_open(self, at: datetime | None = None) -> datetime:
-        t = (at or self.now).replace(second=0, microsecond=0)
-        for _ in range(14 * 96):
-            t += timedelta(minutes=15)
-            if self.is_open(t):
-                return t
-        return t
+        """The next time the doors open after `at`."""
+        at = at or self.now
+        for i in range(60):
+            day = at.date() + timedelta(days=i)
+            hours = self.data["hours"].get(DAYS[day.weekday()])
+            if hours and day.isoformat() not in self.data["holidays"]:
+                t = datetime.combine(day, datetime.strptime(hours[0], "%H:%M").time())
+                if t > at:
+                    return t
+        return at + timedelta(days=1)
 
     def find_booking(self, phone: str, dob: str | None = None) -> dict | None:
         """The next visit under a number. A family can share one, so a date of birth picks the person."""
