@@ -823,7 +823,7 @@ class Service:
 
     # ---------- inbound calls ----------
     def record_call(self, r, location, source="live"):
-        """Store a finished inbound call (from the live webhook, a recording or the simulator) and start
+        """Store a finished inbound call (from the live webhook, a sample call or the simulator) and start
         what it promised: a callback in the queue, a hand-off alert, webhooks for the practice's systems.
         One transaction: a call is never stored without the callback it promised."""
         with self.s.tx():
@@ -1149,7 +1149,7 @@ def inbound_week(svc, calls, tick):
     """The week's inbound calls, as the live webhook would have stored them, and Monday morning's queue."""
     import base64
     import random
-    rnd = random.Random(11)  # the recorded demo is rebuilt in CI and must come out the same
+    rnd = random.Random(11)  # the demo is rebuilt in CI and must come out the same
     svc.keys.token = lambda n: base64.urlsafe_b64encode(bytes(rnd.randrange(256) for _ in range(n))).rstrip(b"=").decode()
     svc.subscribe("omar", "https://hooks.maplestreet.example/switchboard", list(EVENTS))
     svc.adapters["webhooks"].failing["https://hooks.maplestreet.example/switchboard"] = 1
@@ -1216,7 +1216,7 @@ def demo_run(path=":memory:", evals=None, calls=None, seed=None):
     if calls is None:
         from .evals import run_all
         data = run_all()
-        calls = [(c, "recorded") for c in data["day"]["calls"]] + [(c, "simulated") for c in data["week"]["calls"]]
+        calls = [(c, "sample") for c in data["day"]["calls"]] + [(c, "simulated") for c in data["week"]["calls"]]
         seed = {d["location"]: d for d in data["week"]["clinics"].values()}
     clock = [1795438800.0]  # 2026-11-23 08:00 Eastern (13:00 UTC), a Monday
     svc = Service(Store(path, clock=lambda: clock[0]), demo=True, seed=seed)

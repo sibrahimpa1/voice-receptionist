@@ -45,7 +45,7 @@ Keep "say" short and warm, as spoken. Never give medical advice."""
 
 
 class ReplayModel:
-    """Recorded model outputs, one per caller turn, so the demo and CI need no API key."""
+    """Scripted model outputs, one per caller turn, so the demo and CI need no API key."""
 
     def __init__(self, recording: dict):
         self.turns = recording["turns"]

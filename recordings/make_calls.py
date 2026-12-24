@@ -1,4 +1,4 @@
-"""Writes the recorded calls in recordings/calls/. Caller lines and model outputs are scripted;
+"""Writes the sample calls in recordings/calls/. Caller lines and model outputs are scripted;
 everything the agent ends up saying, booking or refusing is decided by the code at replay time."""
 import json
 from pathlib import Path

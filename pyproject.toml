@@ -1,7 +1,7 @@
 [project]
 name = "voicedesk"
 version = "0.2.0"
-description = "Switchboard: AI voice agent for inbound and outbound calls on Twilio, Vapi or Retell, with calling rules, qualification, jobs, roles and evals"
+description = "Switchboard: phone agent for inbound and outbound calls on Twilio, Vapi or Retell, with call routing, caller identity checks, a callback queue and prompt tests"
 requires-python = ">=3.9"
 license = {text = "MIT"}
 dependencies = []

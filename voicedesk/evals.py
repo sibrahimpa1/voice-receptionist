@@ -1,4 +1,4 @@
-"""Run every recorded call against one shared calendar (a day at the front desk) and score it:
+"""Run every sample call against one shared calendar (a day at the front desk) and score it:
 did the call end the way it should, did the right rules fire, and is the calendar still valid."""
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def run_day() -> dict:
 
 
 def run_all() -> dict:
-    """Everything the dashboard shows: the recorded day, a simulated week at two practices, the
+    """Everything the dashboard shows: the day of sample calls, a simulated week at two practices, the
     regression suite on two prompt versions, the analytics, the front-desk queues and the outbox."""
     from . import analytics, ops, sim
     from .integrations import outbox

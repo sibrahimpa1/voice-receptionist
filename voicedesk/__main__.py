@@ -1,5 +1,5 @@
-"""python -m voicedesk demo     recorded calls + a simulated week + the regression suite; builds site/
-python -m voicedesk call C-105  print one call turn by turn (C-1xx recorded, W-1xxx simulated)
+"""python -m voicedesk demo     sample calls + a simulated week + the regression suite; builds site/
+python -m voicedesk call C-105  print one call turn by turn (C-1xx sample, W-1xxx simulated)
 python -m voicedesk evals      compare prompt v1 and v2 on the regression suite
 python -m voicedesk worker     run the background jobs: callback SLA checks, daily quality check, Slack alerts,
                                outgoing webhooks, outbound calls (--once for one tick, as in CI)
@@ -84,11 +84,11 @@ def main(argv=None) -> int:
                   f"(caught by rules {s['caught']}), avg turns {s['avg_turns']}, avg call {s['avg_seconds']}s")
         return 0
     s = data["day"]["score"]
-    print("voice receptionist demo: recorded calls, real calendar and rules\n")
+    print("voice receptionist demo: sample calls, real calendar and rules\n")
     for c in data["day"]["calls"]:
         rules = ", ".join(e["rule"] for e in c["events"] if e["who"] == "rule") or "-"
         print(f"  {c['id']}  {c['outcome']:<11} {'ok ' if c['ok_outcome'] else 'BAD'}  rules: {rules}")
-    print(f"\nrecorded: {s['right_outcome']} of {s['calls']} ended as expected, calendar problems: {len(s['calendar_problems'])}")
+    print(f"\nsample calls: {s['right_outcome']} of {s['calls']} ended as expected, calendar problems: {len(s['calendar_problems'])}")
     w = data["stats"]
     print(f"simulated week: {w['calls']} calls at {len(w['by_location'])} practices, {w['handled']} handled by the agent, "
           f"{w['after_hours']['calls']} after hours, {w['booked']} booked (${w['value']:,})")
