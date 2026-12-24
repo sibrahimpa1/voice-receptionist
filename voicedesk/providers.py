@@ -34,29 +34,47 @@ def body_signature(secret: str, body: bytes) -> str:
     return hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
 
+def form(body: bytes) -> dict:
+    """Twilio's form post. Blank fields are kept: they are part of what Twilio signs."""
+    return dict(urllib.parse.parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True))
+
+
+def _same(a: str, b: str) -> bool:
+    return hmac.compare_digest(a.encode(), (b or "").encode("utf-8", "replace"))  # bytes: a non-ASCII header is a mismatch, not a crash
+
+
+def public_url(seen: str, base: str | None) -> str:
+    """The URL the platform signed. Behind a proxy the app sees http://internal, so the public base is configured."""
+    if not base:
+        return seen
+    u = urllib.parse.urlsplit(seen)
+    return base.rstrip("/") + u.path + (f"?{u.query}" if u.query else "")
+
+
 def verify(provider: str, secret: str, headers: dict, body: bytes, url: str = "") -> bool:
+    if provider not in ("twilio", "vapi", "retell"):
+        raise KeyError(provider)
+    if not secret:  # no secret configured means nobody can sign
+        return False
     h = {k.lower(): v for k, v in headers.items()}
     if provider == "twilio":
-        params = dict(urllib.parse.parse_qsl(body.decode()))
-        return hmac.compare_digest(twilio_signature(secret, url, params), h.get("x-twilio-signature", ""))
+        return _same(twilio_signature(secret, url, form(body)), h.get("x-twilio-signature", ""))
     if provider == "vapi":
-        return hmac.compare_digest(secret, h.get("x-vapi-secret", ""))           # the server URL secret set on the assistant
-    if provider == "retell":
-        return hmac.compare_digest(body_signature(secret, body), h.get("x-retell-signature", ""))
-    raise KeyError(provider)
+        return _same(secret, h.get("x-vapi-secret", ""))           # the server URL secret set on the assistant
+    return _same(body_signature(secret, body), h.get("x-retell-signature", ""))
 
 
 # ---------- inbound events ----------
 def normalize(provider: str, body: bytes) -> list:
     if provider == "twilio":
-        p = dict(urllib.parse.parse_qsl(body.decode()))
+        p = form(body)
         sid, st = p["CallSid"], p.get("CallStatus", "")
-        if "SpeechResult" in p:
-            return [event("twilio", sid, "speech", text=p["SpeechResult"], confidence=float(p.get("Confidence", 0)))]
-        if "Digits" in p:
+        if p.get("SpeechResult"):
+            return [event("twilio", sid, "speech", text=p["SpeechResult"], confidence=float(p.get("Confidence") or 0))]
+        if p.get("Digits"):
             return [event("twilio", sid, "keypad", digits=p["Digits"])]
         if st in ("completed", "busy", "no-answer", "failed", "canceled"):
-            return [event("twilio", sid, "ended", status=st.replace("-", "_"), seconds=int(p.get("CallDuration", 0)))]
+            return [event("twilio", sid, "ended", status=st.replace("-", "_"), seconds=int(p.get("CallDuration") or 0))]
         return [event("twilio", sid, "started", frm=p.get("From"), to=p.get("To"), status=st)]
     d = json.loads(body)
     if provider == "vapi":

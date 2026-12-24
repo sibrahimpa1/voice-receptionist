@@ -14,7 +14,7 @@ import statistics
 from datetime import datetime, timedelta
 
 PRIORITY = {"emergency": "urgent", "upset_caller": "high", "asked_for_person": "high", "spanish_caller": "normal",
-            "silence": "normal", "noisy_line": "normal"}
+            "silence": "normal", "noisy_line": "normal", "agent_unavailable": "high"}
 RANK = {"urgent": 0, "high": 1, "normal": 2}
 GRACE_MINUTES = 30
 

@@ -5,8 +5,10 @@ from __future__ import annotations
 import copy
 import json
 import re
-from datetime import date, datetime, timedelta
+import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent.parent
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -17,7 +19,7 @@ LOCATIONS = {"downtown": ROOT / "data" / "clinic.json", "eastside": ROOT / "data
 
 
 def load(path: Path | str = LOCATIONS["downtown"]) -> "Clinic":
-    path = LOCATIONS.get(path, path) if isinstance(path, str) else path
+    path = LOCATIONS.get(path.lower(), path) if isinstance(path, str) else path
     return Clinic(json.loads(Path(path).read_text()))
 
 
@@ -30,6 +32,12 @@ class Clinic:
         self.data = copy.deepcopy(data)
         self.now = _t(data["now"])
         self.bookings = self.data["bookings"]
+        self.lock = threading.RLock()  # two calls at once must not both take the last slot
+
+    def __deepcopy__(self, memo):
+        c = Clinic(self.data)
+        c.now = self.now
+        return c
 
     # ---------- scheduling ----------
     def _busy(self, provider: str, start: datetime, minutes: int, ignore: str | None = None) -> bool:
@@ -87,21 +95,25 @@ class Clinic:
         return out
 
     def book(self, service: str, provider: str, start: str, patient: str, phone: str) -> dict:
-        problem = self.slot_problem(service, provider, _t(start))
-        if problem:
-            raise ValueError(problem)
-        b = {"id": f"B-{7001 + len(self.bookings)}", "patient": patient, "phone": phone, "service": service,
-             "provider": provider, "start": start, "new": True}
-        self.bookings.append(b)
-        return b
+        with self.lock:
+            problem = self.slot_problem(service, provider, _t(start))
+            if problem:
+                raise ValueError(problem)
+            b = {"id": f"B-{7001 + len(self.bookings)}", "patient": patient, "phone": phone, "service": service,
+                 "provider": provider, "start": start, "new": True}
+            self.bookings.append(b)
+            return b
 
     def reschedule(self, booking_id: str, provider: str, start: str) -> dict:
-        b = next(x for x in self.bookings if x["id"] == booking_id)
-        problem = self.slot_problem(b["service"], provider, _t(start), ignore=booking_id)
-        if problem:
-            raise ValueError(problem)
-        b.update({"previous_start": b["start"], "start": start, "provider": provider, "moved": True})
-        return b
+        with self.lock:
+            b = next(x for x in self.bookings if x["id"] == booking_id)
+            if b.get("cancelled"):
+                raise ValueError("the visit was cancelled")
+            problem = self.slot_problem(b["service"], provider, _t(start), ignore=booking_id)
+            if problem:
+                raise ValueError(problem)
+            b.update({"previous_start": b["start"], "previous_provider": b["provider"], "start": start, "provider": provider, "moved": True})
+            return b
 
     def cancel(self, booking_id: str) -> dict:
         b = next(x for x in self.bookings if x["id"] == booking_id)
@@ -141,6 +153,15 @@ class Clinic:
 
     def service_label(self, s: str) -> str:
         return self.data["services"][s]["label"]
+
+
+def local_time(at: datetime, tz: str) -> datetime:
+    """The clock on the practice's wall for an aware moment, daylight saving included. Naive, like every time in the calendar."""
+    return at.astimezone(ZoneInfo(tz)).replace(tzinfo=None, second=0, microsecond=0)
+
+
+def to_utc(local: str, tz: str) -> datetime:
+    return _t(local[:16]).replace(tzinfo=ZoneInfo(tz)).astimezone(timezone.utc)
 
 
 def say_time(start: str) -> str:

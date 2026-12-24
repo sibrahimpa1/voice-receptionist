@@ -5,7 +5,7 @@ import pytest
 
 from voicedesk import watch as W
 from voicedesk.platform.auth import Forbidden
-from voicedesk.platform.store import Conflict, Store
+from voicedesk.platform.store import MIGRATIONS, Conflict, Store
 from voicedesk.service import Service
 
 
@@ -21,7 +21,7 @@ def call(cid, at, outcome="answered", **kw):
 def test_migrations_are_versioned_and_run_once(tmp_path):
     db = str(tmp_path / "v.db")
     s = Store(db)
-    assert s.schema_version() == 3
+    assert s.schema_version() == MIGRATIONS[-1][0]
     assert Store(db).migrate() == []
 
 
@@ -223,7 +223,7 @@ def test_api_keys_limits_settings_and_exports():
     svc, _ = clocked()
     c = _client(svc)
     k = c.post("/api/keys", headers={"X-User": "omar"}, json={"user": "forms", "label": "Website form"}).json()
-    assert c.get("/api/health").json()["schema_version"] == 3
+    assert c.get("/api/health", headers={"X-User": "ivy"}).json()["schema_version"] == MIGRATIONS[-1][0]
     assert c.post("/api/keys", headers={"X-User": "rosa"}, json={"user": "forms"}).status_code == 403
     assert c.get("/api/calls", headers={"X-API-Key": k["key"]}).status_code == 403  # the form's account can only submit leads
     c.delete(f"/api/keys/{k['id']}", headers={"X-User": "omar"})

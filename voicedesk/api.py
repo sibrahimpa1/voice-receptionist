@@ -1,8 +1,9 @@
 """The voice agent's operations API (FastAPI), next to the live call webhook in live.py.
 Start it with VOICE_SERVICE=1 uvicorn voicedesk.api:app
 
-Callers authenticate with X-API-Key (a key acts as one user) or, unless VOICE_AUTH=keys, X-User.
+Callers authenticate with X-API-Key (a key acts as one user). X-User works only with VOICE_AUTH=demo.
 Every caller is rate-limited (429 with Retry-After). Role checks happen in the service, not the UI.
+/healthz says the process is up and /readyz that it can reach its database; both are public and say nothing else.
 
     GET  /api/calls?outcome=&location=&q=&review=1&day=&limit=&offset=     inbound calls, newest first
     GET  /api/calls/{id}                                                 one call with its transcript
@@ -22,12 +23,15 @@ import os
 
 try:
     from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
+    from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import PlainTextResponse
 except ImportError:
     FastAPI = None
 
 from .platform.auth import Forbidden
+from .platform.shield import Shield
 from .platform.store import Conflict
+from .providers import public_url
 from .service import Service
 
 
@@ -35,7 +39,9 @@ def make_app(svc=None, evals=None):
     from .platform.logs import RECENT
 
     svc = svc or Service()
-    app = FastAPI(title="Voice agent operations API", version="3.0")
+    app = FastAPI(title="Voice agent operations API", version="4.0", docs_url="/docs" if svc.demo else None, redoc_url=None,
+                  openapi_url="/openapi.json" if svc.demo else None)
+    app.add_middleware(Shield)
 
     def identity(x_api_key: str = Header(None), x_user: str = Header(None)):
         who = svc.keys.verify(x_api_key) if x_api_key else (x_user if svc.allow_user_header else None)
@@ -58,11 +64,32 @@ def make_app(svc=None, evals=None):
         except ValueError as e:
             raise HTTPException(422, str(e))
 
+    def version(if_match):
+        if if_match is None:
+            return None
+        v = if_match.strip().replace("W/", "", 1).strip('"')
+        if not v.isdigit():
+            raise HTTPException(400, "If-Match must be a version number.")
+        return int(v)
+
     def read(who):
         guard(svc._need, who, "read", "api")
 
+    @app.get("/healthz")
+    def alive():
+        return {"ok": True}
+
+    @app.get("/readyz")
+    def ready():
+        try:
+            svc.s.x("SELECT 1 FROM settings LIMIT 1").fetchone()
+        except Exception:  # noqa: BLE001 - any database failure means not ready
+            raise HTTPException(503, "Not ready.")
+        return {"ok": True}
+
     @app.get("/api/health")
-    def health():
+    def health(who: str = Depends(identity)):
+        read(who)
         return {"ok": True, "jobs": svc.jobs.counts(), "audit": svc.audit.verify(), "provider": svc.s.setting("provider"),
                 "schema_version": svc.s.schema_version()}
 
@@ -85,7 +112,7 @@ def make_app(svc=None, evals=None):
     def work(cbid: str, action: str, who: str = Depends(identity), if_match: str = Header(None), note: str = Body("", embed=True)):
         if action not in ("claim", "release", "done"):
             raise HTTPException(404, "claim, release or done")
-        return guard(svc.work_callback, who, cbid, action, note=note, expect_version=int(if_match) if if_match else None)
+        return guard(svc.work_callback, who, cbid, action, note=note, expect_version=version(if_match))
 
     @app.get("/api/quality")
     def quality(who: str = Depends(identity), flagged: bool = False):
@@ -131,11 +158,15 @@ def make_app(svc=None, evals=None):
     @app.post("/api/providers/{provider}/events")
     async def events(provider: str, request: Request):
         try:
-            return svc.webhook(provider, dict(request.headers), await request.body(), str(request.url))
+            body = await request.body()
+            url = public_url(str(request.url), os.environ.get("PUBLIC_URL"))
+            return await run_in_threadpool(svc.webhook, provider, dict(request.headers), body, url)
         except PermissionError:
             raise HTTPException(401, "Bad signature.")
         except KeyError:
             raise HTTPException(404, "Unknown provider.")
+        except ValueError as e:
+            raise HTTPException(422, str(e))
 
     @app.post("/api/prompt/{version}/promote")
     def promote(version: str, who: str = Depends(identity)):

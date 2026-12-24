@@ -161,4 +161,4 @@ def test_api_smoke():
     smp = PV.samples()
     assert c.post("/api/providers/vapi/events", content=smp["vapi"], headers={"x-vapi-secret": "nope"}).status_code == 401
     assert c.post("/api/providers/vapi/events", content=smp["vapi"], headers={"x-vapi-secret": "demo-vapi-secret"}).json()[0]["kind"] == "speech"
-    assert c.get("/api/health").json()["audit"]["ok"]
+    assert c.get("/api/health", headers={"X-User": "ivy"}).json()["audit"]["ok"]

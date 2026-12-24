@@ -8,6 +8,7 @@ Outgoing webhooks are signed with HMAC-SHA256 over "<timestamp>.<body>" so a rec
 import hashlib
 import hmac
 import secrets
+import sqlite3
 
 
 def _h(key):
@@ -77,11 +78,12 @@ class WebhookLog:
 
     def once(self, source, eid):
         """True the first time an event id is accepted from a sender (survives restarts); a repeat is logged as duplicate."""
-        if self.s.x("SELECT 1 FROM webhook_events WHERE source=? AND event_id=? AND outcome='accepted'", (source, eid)).fetchone():
+        try:
+            self.log(source, eid, "accepted")  # the unique index decides, not a check before it
+            return True
+        except sqlite3.IntegrityError:
             self.log(source, eid, "duplicate")
             return False
-        self.log(source, eid, "accepted")
-        return True
 
     def recent(self, limit=50):
         return [dict(r) for r in self.s.x("SELECT * FROM webhook_events ORDER BY seq DESC LIMIT ?", (limit,))]

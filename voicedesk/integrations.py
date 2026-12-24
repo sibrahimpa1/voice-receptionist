@@ -18,7 +18,6 @@ import urllib.request
 from datetime import datetime, timedelta
 
 TZ = "America/New_York"
-UTC_OFFSET = timedelta(hours=5)  # EST in late November
 
 
 def _end(start: str, minutes: int) -> str:
@@ -26,7 +25,8 @@ def _end(start: str, minutes: int) -> str:
 
 
 def _utc(start: str) -> str:
-    return (datetime.strptime(start, "%Y-%m-%dT%H:%M") + UTC_OFFSET).strftime("%Y-%m-%dT%H:%M:00Z")
+    from .clinic import to_utc
+    return to_utc(start, TZ).strftime("%Y-%m-%dT%H:%M:00Z")  # daylight saving included
 
 
 def _calendar(call: dict, clinic: dict) -> list:
@@ -146,4 +146,4 @@ def deliver(entry: dict, timeout: float = 10.0) -> dict:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return {**entry, "status": f"sent {r.status}"}
     except Exception as exc:  # keep the entry for a retry; never undo the booking
-        return {**entry, "status": f"failed: {exc}"}
+        return {**entry, "status": f"failed: {getattr(exc, 'code', None) or type(exc).__name__}"}

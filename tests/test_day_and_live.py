@@ -50,7 +50,7 @@ def test_twilio_webhook_flow():
     client2 = TestClient(make_app(lambda sid: ReplayModel(rec4), clinic=load(), clock=noon, deliver_outbox=False))
     client2.post("/voice", content="CallSid=CA2")
     r = client2.post("/turn", content="CallSid=CA2&SpeechResult=" + rec4["turns"][0]["caller"])
-    assert "<Dial>+15555550100</Dial>" in r.text
+    assert ">+15555550100</Dial>" in r.text
 
 
 def test_twilio_keypad_silence_and_after_hours():
@@ -73,4 +73,4 @@ def test_twilio_keypad_silence_and_after_hours():
     assert c.get("/calls/CA9").json()["callback"]["due"] == "2026-11-23T08:00"
     c.post("/voice", content="CallSid=CA10")
     r = c.post("/turn", content="CallSid=CA10&SpeechResult=my+face+is+swollen")
-    assert "<Dial>+15555550199</Dial>" in r.text  # after hours: on-call dentist
+    assert ">+15555550199</Dial>" in r.text  # after hours: on-call dentist

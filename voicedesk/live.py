@@ -12,19 +12,22 @@ Voice handling: <Gather input="speech dtmf"> takes speech or a keypad press; Twi
 the noisy-line rule; a Gather that times out comes back without speech and counts as silence; the
 caller ID (From) pre-fills the phone number; Spanish replies use a Spanish voice. When a call ends,
 its outbox (calendar, CRM, SMS) is delivered in the background, or kept as a dry run without keys.
+Point the number's status callback at /status, and set PUBLIC_URL to the address Twilio calls.
 """
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import time
-from datetime import datetime
-from urllib.parse import parse_qs
+from datetime import datetime, timezone
 from xml.sax.saxutils import escape
 
 from .agent import SYSTEM, Call
-from .clinic import load
+from .clinic import load, local_time
+
+log = logging.getLogger("voice.line")
 
 try:  # optional dependency: only the live webhook needs FastAPI
     from fastapi import Request
@@ -42,7 +45,8 @@ class ClaudeModel:
         import anthropic
 
         self.clinic = clinic
-        self.client = anthropic.Anthropic()
+        # Twilio gives up on a webhook after 15 seconds, so the model gets less; a miss is handled in Call._model_down
+        self.client = anthropic.Anthropic(timeout=float(os.environ.get("LLM_TIMEOUT", "8")), max_retries=0)
         self.model = model or os.environ.get("LLM_MODEL", "claude-opus-5-5")
         self.history: list = []
         self.name = f"anthropic:{self.model}"
@@ -72,7 +76,7 @@ class ClaudeModel:
         return self._ask("Write a one-sentence summary of this call for the CRM. Plain text.")
 
 
-def twiml(say: str, gather: bool = True, dial: str | None = None, hangup: bool = False, lang: str = "en") -> str:
+def twiml(say: str, gather: bool = True, dial: str | None = None, hangup: bool = False, lang: str = "en", ring: int = 25) -> str:
     voice = 'voice="Polly.Lupe" language="es-US"' if lang == "es" else 'voice="Polly.Joanna"'
     parts = ['<?xml version="1.0" encoding="UTF-8"?><Response>']
     if gather:
@@ -82,86 +86,215 @@ def twiml(say: str, gather: bool = True, dial: str | None = None, hangup: bool =
     else:
         parts.append(f"<Say {voice}>{escape(say)}</Say>")
         if dial:
-            parts.append(f"<Dial>{escape(dial)}</Dial>")
+            parts.append(f'<Dial action="/transfer" method="POST" timeout="{ring}">{escape(dial)}</Dial>')
         if hangup:
             parts.append("<Hangup/>")
     parts.append("</Response>")
     return "".join(parts)
 
 
-def make_app(model_factory=None, clinic=None, clock=None, deliver_outbox: bool = True, service=None):
+class Session:
+    """One call in progress. Its lock keeps two webhooks for the same call from running at once."""
+
+    def __init__(self, call, at):
+        self.call, self.at, self.lock = call, at, threading.Lock()
+        self.last = (None, None)  # Twilio's token for the last request, and what we answered
+        self.recorded = False
+
+
+MAX_SESSIONS, SESSION_SECONDS = 500, 2 * 3600
+
+
+def make_app(model_factory=None, clinic=None, clock=None, deliver_outbox: bool = True, service=None, auth_token=None, demo=None):
     """service: a voicedesk.service.Service; when given, every finished call is stored there (calls list,
-    callback queue, hand-off alerts, outgoing webhooks), the same way the demo stores its calls."""
-    from fastapi import FastAPI
+    callback queue, hand-off alerts, outgoing webhooks), the same way the demo stores its calls.
+
+    Every request must carry Twilio's signature (auth_token, or TWILIO_AUTH_TOKEN). Only with VOICE_AUTH=demo, and no
+    token, does the line accept unsigned requests, for trying it out locally."""
+    from fastapi import FastAPI, HTTPException
+    from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import Response
 
     from .integrations import deliver, outbox
+    from .platform.shield import Shield
+    from .providers import form as parse_form
+    from .providers import public_url, verify
     from .summary import after_call
 
-    app = FastAPI(title="Voice receptionist (Twilio webhook)")
+    demo = os.environ.get("VOICE_AUTH") == "demo" if demo is None else demo
+    token = auth_token or os.environ.get("TWILIO_AUTH_TOKEN")
+    app = FastAPI(title="Voice receptionist (Twilio webhook)", docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(Shield, max_body=64 * 1024)
     clinic = clinic or load()
-    clock = clock or datetime.now
+    clock = clock or (lambda: local_time(datetime.now(timezone.utc), clinic.data["timezone"]))  # the practice's clock, not the server's
     sessions: dict = {}
+    door = threading.Lock()
     finished: dict = {}
     factory = model_factory or (lambda sid: ClaudeModel(clinic=clinic))
 
-    async def form(request: Request) -> dict:
-        body = (await request.body()).decode()
-        return {k: v[0] for k, v in parse_qs(body).items()}
+    async def signed(request: Request) -> dict:
+        body = await request.body()
+        if token or not demo:
+            url = public_url(str(request.url), os.environ.get("PUBLIC_URL"))
+            if not verify("twilio", token or "", dict(request.headers), body, url):
+                log.warning("unsigned request refused", extra={"ctx": {"path": request.url.path}})
+                raise HTTPException(403, "Bad signature.")
+        f = parse_form(body)
+        if not f.get("CallSid") or len(f["CallSid"]) > 64:
+            raise HTTPException(422, "CallSid is missing.")
+        f["_token"] = request.headers.get("i-twilio-idempotency-token")
+        return f
 
     def xml(s: str) -> Response:
         return Response(content=s, media_type="application/xml")
 
-    def finish(call):
-        result = after_call(call, call.model)
+    def open_session(f: dict) -> Session:
+        sid, now = f["CallSid"], time.monotonic()
+        with door:
+            for k in [k for k, s in sessions.items() if now - s.at > SESSION_SECONDS]:
+                del sessions[k]
+            if sid not in sessions:
+                while len(sessions) >= MAX_SESSIONS:  # the oldest finished call goes first
+                    del sessions[min(sessions, key=lambda k: (not sessions[k].recorded, sessions[k].at))]
+                sessions[sid] = Session(Call(clinic, factory(sid), sid, caller_id=f.get("From")), now)
+            sessions[sid].at = now
+            return sessions[sid]
+
+    def finish(s: Session):
+        if s.recorded:
+            return
+        call = s.call
+        try:
+            result = after_call(call, call.model)
+        except Exception as exc:  # noqa: BLE001 - no summary from the model: the call is stored with the one code writes
+            log.warning("summary failed", extra={"ctx": {"call": call.id, "error": type(exc).__name__}})
+            result = after_call(call, None)
         result["outbox"] = outbox(result, clinic.data)
+        s.recorded = True
         finished[call.id] = result
+        while len(finished) > MAX_SESSIONS:
+            del finished[next(iter(finished))]
         if service is not None:
             service.record_call(result, clinic.data["location"], "live")
+            if deliver_outbox:
+                service.queue_outbox(result["outbox"])
             service.jobs.run_due()
-        if deliver_outbox:
+        elif deliver_outbox:
             threading.Thread(target=lambda: result.update(outbox=[deliver(e) for e in result["outbox"]]), daemon=True).start()
+
+    def answer(call, reply: str) -> str:
+        if call.handoff and call.outcome == "handoff":
+            return twiml(reply, gather=False, dial=call.handoff["to"], lang=call.lang)
+        if call.done:
+            return twiml(reply, gather=False, hangup=True, lang=call.lang)
+        return twiml(reply, lang=call.lang)
+
+    def once(f: dict, work) -> str:
+        """Twilio repeats a request it got no answer to. The repeat gets the same answer and the turn does not run twice."""
+        s = open_session(f)
+        with s.lock:
+            clinic.now = clock()
+            if f["_token"] and s.last[0] == f["_token"]:
+                return s.last[1]
+            out = work(s)
+            s.last = (f["_token"], out)
+            return out
 
     @app.post("/voice")
     async def voice(request: Request):
-        f = await form(request)
-        sid = f.get("CallSid", "local")
-        clinic.now = clock()
-        sessions[sid] = Call(clinic, factory(sid), sid, caller_id=f.get("From"))
-        return xml(twiml(f"Thanks for calling {clinic.data['name'].split(' (')[0]}. How can I help you today?"))
+        f = await signed(request)
+        hello = f"Thanks for calling {clinic.data['name'].split(' (')[0]}. This is the automated assistant. How can I help you today?"
+        return xml(await run_in_threadpool(once, f, lambda s: twiml(hello)))
 
     @app.post("/turn")
     async def turn(request: Request):
-        f = await form(request)
-        sid = f.get("CallSid", "local")
-        call = sessions.get(sid) or sessions.setdefault(sid, Call(clinic, factory(sid), sid, caller_id=f.get("From")))
-        clinic.now = clock()
-        speech, digits = f.get("SpeechResult", "").strip(), f.get("Digits", "").strip()
-        meta = {}
-        if digits:
-            meta["digits"] = digits
-        elif not speech:
-            meta["silence"] = True
-        elif f.get("Confidence"):
-            meta["confidence"] = float(f["Confidence"])
-        reply = call.turn(speech, meta)
-        if call.done:
-            finish(call)
-        if call.handoff:
-            return xml(twiml(reply, gather=False, dial=call.handoff["to"], lang=call.lang))
-        if call.done:
-            return xml(twiml(reply, gather=False, hangup=True, lang=call.lang))
-        return xml(twiml(reply, lang=call.lang))
+        f = await signed(request)
 
-    @app.get("/calls/{sid}")
-    def show(sid: str):
-        if sid in finished:
-            r = finished[sid]
-            return {k: r[k] for k in ("outcome", "handoff", "booking", "callback", "events", "summary", "outbox")}
-        c = sessions[sid]
-        return {"outcome": c.outcome, "handoff": c.handoff, "booking": c.booking, "callback": c.callback, "events": c.events}
+        def work(s):
+            call = s.call
+            if call.done:  # a late request for a call that already ended changes nothing
+                return twiml("Goodbye.", gather=False, hangup=True, lang=call.lang)
+            speech, digits = f.get("SpeechResult", "").strip()[:2000], f.get("Digits", "").strip()[:8]
+            meta = {}
+            if digits:
+                meta["digits"] = digits
+            elif not speech:
+                meta["silence"] = True
+            else:
+                try:
+                    meta["confidence"] = float(f["Confidence"])
+                except (KeyError, ValueError):
+                    pass
+            reply = call.turn(speech, meta)
+            if call.done:
+                finish(s)
+            return answer(call, reply)
+        return xml(await run_in_threadpool(once, f, work))
+
+    @app.post("/transfer")
+    async def transfer(request: Request):
+        """Twilio reports how the transfer ended. If nobody picked up, the caller is not dropped."""
+        f = await signed(request)
+
+        def work(s):
+            call = s.call
+            if not call.handoff or call.outcome != "handoff" or f.get("DialCallStatus") in ("completed", "answered"):
+                return twiml_end()
+            again = call.next_transfer()
+            text = call.events[-1]["text"]
+            if again:
+                return twiml(text, gather=False, dial=again["to"], lang=call.lang)
+            if service is not None:
+                service.transfer_missed(call.id, call.callback, call.events)
+                service.jobs.run_due()
+            return twiml(text, gather=False, hangup=True, lang=call.lang)
+        return xml(await run_in_threadpool(once, f, work))
+
+    @app.post("/status")
+    async def status(request: Request):
+        """The number's status callback. A caller who hangs up halfway still leaves a record."""
+        f = await signed(request)
+
+        def work():
+            s = sessions.get(f["CallSid"])
+            if s and f.get("CallStatus") in ("completed", "busy", "no-answer", "failed", "canceled"):
+                with s.lock:
+                    s.call.done = True
+                    s.call.outcome = s.call.outcome or "no action"
+                    finish(s)
+        await run_in_threadpool(work)
+        return Response(status_code=204)
+
+    @app.get("/healthz")
+    def alive():
+        return {"ok": True}
+
+    if demo:  # transcripts are patient data: outside the demo they are read through the operations API, with a key
+        @app.get("/calls/{sid}")
+        def show(sid: str):
+            if sid in finished:
+                r = finished[sid]
+                return {k: r[k] for k in ("outcome", "handoff", "booking", "callback", "events", "summary", "outbox")}
+            if sid not in sessions:
+                raise HTTPException(404, "Not found.")
+            c = sessions[sid].call
+            return {"outcome": c.outcome, "handoff": c.handoff, "booking": c.booking, "callback": c.callback, "events": c.events}
 
     return app
 
 
-app = make_app() if os.environ.get("VOICEDESK_LIVE") == "1" else None
+def twiml_end() -> str:
+    return '<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>'
+
+
+def _live():
+    import sys
+
+    from .platform import logs
+    from .platform.store import Store
+    from .service import Service
+    logs.setup(stream=sys.stdout)
+    return make_app(service=Service(Store(os.environ.get("VOICE_DB", "var/voice.db"))))
+
+
+app = _live() if os.environ.get("VOICEDESK_LIVE") == "1" else None

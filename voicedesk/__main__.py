@@ -2,7 +2,8 @@
 python -m voicedesk call C-105  print one call turn by turn (C-1xx recorded, W-1xxx simulated)
 python -m voicedesk evals      compare prompt v1 and v2 on the regression suite
 python -m voicedesk worker     run the background jobs: callback SLA checks, daily quality check, Slack alerts,
-                               outgoing webhooks, outbound calls (--once for one tick, as in CI)"""
+                               outgoing webhooks, outbound calls (--once for one tick, as in CI)
+python -m voicedesk key omar   print a new API key for a user (shown once); the first one has to be made here"""
 from __future__ import annotations
 
 import argparse
@@ -23,9 +24,11 @@ def _print_call(c: dict):
 
 def worker(once: bool, every: float) -> int:
     """Each tick: queue the scheduled checks (idempotent per slot), then run whatever is due."""
+    import logging
     import os
+    import signal
     import sys
-    import time
+    import threading
 
     from .platform import logs
     from .platform.store import Store
@@ -33,18 +36,26 @@ def worker(once: bool, every: float) -> int:
 
     logs.setup(stream=sys.stdout)
     svc = Service(Store(os.environ.get("VOICE_DB", "var/voice.db")))
+    stop = threading.Event()
+    if not once:  # finish the job in hand, then leave
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
     while True:
-        svc.schedule()
-        ran = svc.jobs.run_due()
-        print(json.dumps({"tick": True, "ran": ran, "jobs": svc.jobs.counts()}, default=str), flush=True)
-        if once:
+        try:
+            svc.schedule()
+            ran = svc.jobs.run_due(limit=100, stop=stop.is_set)
+            print(json.dumps({"tick": True, "ran": ran, "jobs": svc.jobs.counts()}, default=str), flush=True)
+        except Exception:  # noqa: BLE001 - a locked or full database must not end the worker
+            logging.getLogger("jobs").exception("tick failed")
+            if once:
+                raise
+        if once or stop.wait(every):
             return 0
-        time.sleep(every)
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="voicedesk")
-    ap.add_argument("cmd", choices=["demo", "call", "evals", "worker"])
+    ap.add_argument("cmd", choices=["demo", "call", "evals", "worker", "key"])
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--every", type=float, default=30.0)
     ap.add_argument("id", nargs="?")
@@ -52,6 +63,16 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if args.cmd == "worker":
         return worker(args.once, args.every)
+    if args.cmd == "key":
+        import os
+
+        from .platform.store import Store
+        from .service import Service
+        svc = Service(Store(os.environ.get("VOICE_DB", "var/voice.db")))
+        k = svc.keys.create(args.id, "made on the command line", "command line")
+        svc.audit.record("command line", "key.created", f"key:{k['id']}", {"user": args.id}, role="system")
+        print(k["key"])
+        return 0
     data = run_all()
     if args.cmd == "call":
         _print_call(next(x for x in data["day"]["calls"] + data["week"]["calls"] if x["id"] == args.id))

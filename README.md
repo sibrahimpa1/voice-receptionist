@@ -86,29 +86,44 @@ Live phone line (needs an Anthropic API key and a Twilio number):
 
 ```bash
 pip install fastapi uvicorn "anthropic>=1,<2"
-export ANTHROPIC_API_KEY=...
+export ANTHROPIC_API_KEY=... TWILIO_AUTH_TOKEN=... PUBLIC_URL=https://<your tunnel>
 # optional; without these the outbox stays a dry run
 export GOOGLE_CALENDAR_TOKEN=... CALCOM_API_KEY=... HUBSPOT_TOKEN=...
 export TWILIO_ACCOUNT_SID=... TWILIO_AUTH_TOKEN=... TWILIO_NUMBER=...
 VOICEDESK_LIVE=1 uvicorn voicedesk.live:app --port 8000
-# Twilio number → Voice → "A call comes in": https://<your tunnel>/voice (HTTP POST)
+# Twilio number → Voice → "A call comes in": https://<your tunnel>/voice, "Call status changes": /status (both HTTP POST)
 ```
 
 Operations API and worker (calls, callback queue, quality, campaigns, webhooks, keys, exports):
 
 ```bash
 pip install "fastapi<0.130" "uvicorn<0.40"
-VOICE_SERVICE=1 uvicorn voicedesk.api:app --port 8001      # or: docker compose up (API + worker)
+VOICE_SERVICE=1 uvicorn voicedesk.api:app --port 8001      # or: docker compose up (API + worker; `docker compose exec switchboard python -m voicedesk key rosa`)
 python -m voicedesk worker                                 # SLA checks, daily drift check, alerts, webhooks
-curl -X POST localhost:8001/api/keys -H 'X-User: omar' -H 'content-type: application/json' -d '{"user":"rosa","label":"desk"}'
+python -m voicedesk key rosa                               # prints a key once; make one for helen or omar the same way
 curl localhost:8001/api/callbacks?state=open -H 'X-API-Key: vd_...'
 curl -X POST localhost:8001/api/callbacks/CB-309/claim -H 'X-API-Key: vd_...' -H 'If-Match: 3'
 curl "localhost:8001/api/calls?outcome=handoff&q=crown" -H 'X-API-Key: vd_...'
-curl localhost:8001/api/export/callbacks.csv -H 'X-User: helen'
+curl localhost:8001/api/export/callbacks.csv -H 'X-API-Key: vd_...'
 ```
 
-Set `VOICE_AUTH=keys` to turn off the `X-User` demo header. Every caller is rate-limited
-(`VOICE_RATE_PER_MINUTE`, 429 with Retry-After).
+Only API keys work by default. `VOICE_AUTH=demo` accepts an `X-User` header instead, for local use. Every
+caller is rate-limited (`VOICE_RATE_PER_MINUTE`, 429 with Retry-After).
+
+## Security and failure handling
+
+Each line has a test in `tests/test_hardening.py`.
+
+- **Emergencies are checked first on every turn**, in English and Spanish, however noisy the line. Trouble breathing hears
+  "call 911" before anything else. A transfer nobody answers moves on to the on-call dentist, then becomes an urgent callback
+  with an alert; the caller is never dropped.
+- **A model timeout or malformed output never ends a call.** One failed turn is asked again, the second goes to a person.
+- **The phone line and every webhook need a valid signature.** With no secret configured they refuse everything, and the
+  demo secrets in this repository open nothing outside the demo. Set `PUBLIC_URL` when running behind a proxy.
+- **Repeated webhooks and crashes are safe.** A repeated turn gets the same answer. A call is stored in one transaction with the
+  callback it promised. A job whose worker died is taken over when its lease runs out.
+- **Outgoing webhook addresses** must be https and public, checked again at sending time against the address actually connected to.
+- **Exports** neutralise spreadsheet formulas; bodies are size-limited; errors show no internals; containers don't run as root.
 
 ## Inbound calls in the service
 

@@ -22,7 +22,8 @@ from datetime import datetime, timedelta
 from . import outbound as OB
 from . import providers as PV
 from . import watch as W
-from .clinic import Clinic, load as load_clinic, say_time
+from .clinic import Clinic, load as load_clinic, local_time, say_time
+from .platform import netguard
 from .platform.access import ApiKeys, RateLimit, WebhookLog, event_id, sign
 from .platform.adapters import Mock
 from .platform.audit import Audit
@@ -61,6 +62,7 @@ LIMITS = {"window_start": (0, 23), "window_end": (1, 24), "max_attempts": (1, 6)
           "callback_grace_minutes": (5, 240), "drift_min_days": (2, 14), "rate_per_minute": (10, 10000)}
 EVENTS = ("call.handoff", "callback.created", "callback.overdue", "booking.created", "quality.drift")
 SECRET = {"twilio": "twilio_auth_token", "vapi": "vapi_secret", "retell": "retell_api_key"}
+SECRET_ENV = {"twilio": "TWILIO_AUTH_TOKEN", "vapi": "VAPI_SERVER_SECRET", "retell": "RETELL_API_KEY"}
 ENV = {"twilio": ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"], "vapi": ["VAPI_API_KEY", "VAPI_PHONE_NUMBER_ID"], "retell": ["RETELL_API_KEY"],
        "calendar": ["GOOGLE_CALENDAR_TOKEN or CALCOM_API_KEY"], "hubspot": ["HUBSPOT_TOKEN"], "sms": ["TWILIO_AUTH_TOKEN"],
        "slack": ["SLACK_BOT_TOKEN"], "webhooks": ["(per subscription)"]}
@@ -75,6 +77,19 @@ class Outbound(Mock):
 
     def call(self, op, **kw):
         url = kw.get("url", "")
+        if os.environ.get("VOICE_SEND_WEBHOOKS") == "1":
+            try:
+                status = netguard.post(url, kw["body"].encode(), kw["headers"])
+            except netguard.Blocked as e:
+                raise Permanent(str(e))
+            except OSError as e:
+                raise ConnectionError(f"{type(e).__name__} talking to the webhook address")
+            self.calls.append({"op": op, "url": url, "status": status})
+            if status >= 500 or status in (408, 429):
+                raise ConnectionError(f"the webhook address answered {status}")
+            if status >= 300:
+                raise Permanent(f"the webhook address answered {status}")
+            return {"status": status}
         if self.failing.get(url):
             self.failing[url] -= 1
             super().call(op, **kw)
@@ -98,7 +113,9 @@ class Idem(Mock):
 
 
 class Service:
-    def __init__(self, store=None):
+    def __init__(self, store=None, demo=None):
+        """demo: allow the X-User header and the published demo webhook secrets. Off unless VOICE_AUTH=demo."""
+        self.demo = os.environ.get("VOICE_AUTH") == "demo" if demo is None else demo
         self.s = store or Store()
         self.audit = Audit(self.s)
         self.jobs = Jobs(self.s, self.audit, base_delay=60)
@@ -119,7 +136,7 @@ class Service:
         self.keys = ApiKeys(self.s, self.roles)
         self.hooks = WebhookLog(self.s)
         self.limits = RateLimit(self.s.clock, per_minute=int(os.environ.get("VOICE_RATE_PER_MINUTE") or 120))
-        self.allow_user_header = os.environ.get("VOICE_AUTH") != "keys"
+        self.allow_user_header = self.demo
         for k, v in DEFAULT_SETTINGS.items():
             if self.s.setting(k) is None:
                 self.s.set_setting(k, v)
@@ -152,6 +169,14 @@ class Service:
             return self.adapters["webhooks"].call("post", url=sub["url"], body=body.decode(), headers={
                 "X-Switchboard-Event": p["event"], "X-Switchboard-Timestamp": ts, "X-Switchboard-Signature": sign(sub["secret"], ts, body)})
 
+        @self.jobs.handler("outbox.send")
+        def send(p, job):
+            from .integrations import deliver
+            r = deliver(p["entry"])
+            if r["status"].startswith("failed"):
+                raise ConnectionError(f"{r['system']}: {r['status']}")
+            return {"system": r["system"], "status": r["status"]}
+
         @self.jobs.handler("callbacks.sla")
         def sla(p, job):
             return self.check_callbacks()
@@ -161,6 +186,13 @@ class Service:
             return self.check_quality(p["day"])
 
     # ---------- helpers ----------
+    def _secret(self, provider):
+        """The platform's webhook secret: the environment first, then the setting. The demo values are in this public
+        repository, so outside the demo they count as no secret at all and every webhook is refused."""
+        key = SECRET[provider]
+        value = (None if self.demo else os.environ.get(SECRET_ENV[provider])) or self.s.setting(key)
+        return value if self.demo or value != DEFAULT_SETTINGS[key] else ""
+
     def _role(self, who):
         return self.roles.user(who)["role"]
 
@@ -176,7 +208,7 @@ class Service:
         return {**OB.DEFAULTS, **{k: int(self.s.setting(k)) for k in ("window_start", "window_end", "max_attempts", "spacing_hours")}}
 
     def _now(self):
-        from datetime import datetime, timezone
+        from datetime import timezone
         return datetime.fromtimestamp(self.s.clock(), tz=timezone.utc)
 
     def _camp(self, cid):
@@ -300,8 +332,7 @@ class Service:
         return {"result": "answered", "outcome": outcome}
 
     def _conversation(self, camp, c, st, result, now):
-        from datetime import datetime
-        self.clinic.now = datetime.strptime(OB.local(now, -5).strftime("%Y-%m-%dT%H:%M"), "%Y-%m-%dT%H:%M")
+        self.clinic.now = local_time(now, self.clinic.data["timezone"])
         extra = {}
         outcome, status, actions = result, "done", []
         if camp["id"] == "reminders":
@@ -355,18 +386,25 @@ class Service:
 
     # ---------- platform webhooks ----------
     def webhook(self, provider, headers, body, url=""):
-        if not PV.verify(provider, self.s.setting(SECRET[provider]), headers, body, url):
+        if provider not in SECRET:
+            raise KeyError(provider)
+        if not PV.verify(provider, self._secret(provider), headers, body, url):
             self.hooks.log(provider, event_id(provider, headers, body), "rejected", "bad signature")
             self.audit.record(provider, "webhook.rejected", f"provider:{provider}", {"why": "bad signature"}, role="Service")
             raise PermissionError("bad signature")
         eid = event_id(provider, headers, body)
-        if not self.hooks.once(provider, eid):
-            return {"duplicate": True, "event_id": eid}
-        evs = PV.normalize(provider, body)
-        for e in evs:
-            n = len(self.s.list("events", limit=10000)) + 1
-            self.s.put("events", f"E-{n:03d}", {"id": f"E-{n:03d}", **e}, status=e["kind"])
-        self.audit.record(provider, "webhook.accepted", f"provider:{provider}", {"events": [e["kind"] for e in evs]}, role="Service")
+        try:
+            evs = PV.normalize(provider, body)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            self.hooks.log(provider, eid, "rejected", "unreadable event")
+            raise ValueError("the event could not be read")
+        with self.s.tx():  # marked as handled only together with what it caused, so a crash in between is retried
+            if not self.hooks.once(provider, eid):
+                return {"duplicate": True, "event_id": eid}
+            for e in evs:
+                n = sum(self.s.counts("events").values()) + 1
+                self.s.put("events", f"E-{n:03d}", {"id": f"E-{n:03d}", **e}, status=e["kind"])
+            self.audit.record(provider, "webhook.accepted", f"provider:{provider}", {"events": [e["kind"] for e in evs]}, role="Service")
         return evs
 
     # ---------- prompt versions ----------
@@ -386,7 +424,12 @@ class Service:
     # ---------- inbound calls ----------
     def record_call(self, r, location, source="live"):
         """Store a finished inbound call (from the live webhook, a recording or the simulator) and start
-        what it promised: a callback in the queue, a hand-off alert, webhooks for the practice's systems."""
+        what it promised: a callback in the queue, a hand-off alert, webhooks for the practice's systems.
+        One transaction: a call is never stored without the callback it promised."""
+        with self.s.tx():
+            return self._record_call(r, location, source)
+
+    def _record_call(self, r, location, source):
         cid = r["id"]
         if self.s.get("calls", cid):
             return self.s.get("calls", cid)
@@ -408,15 +451,7 @@ class Service:
                "events": r.get("events", [])}
         self.s.put("calls", cid, rec, status=r["outcome"])
         if r.get("callback"):
-            cb = r["callback"]
-            n = self.s.counts("callbacks")
-            cbid = f"CB-{301 + sum(n.values())}"
-            reason = cb.get("reason")
-            row = {"id": cbid, "call": cid, "location": location, "phone": cb.get("phone"), "reason": reason, "priority": W.priority(reason),
-                   "due": cb["due"], "state": "open", "promised_at": r["at"]}
-            self.s.put("callbacks", cbid, row, status="open")
-            self.audit.record("agent", "callback.promised", f"callback:{cbid}", {"call": cid, "due": cb["due"], "priority": row["priority"]}, role="system")
-            self.emit("callback.created", {k: row[k] for k in ("id", "call", "location", "reason", "priority", "due")}, key=cbid)
+            self._promise(cid, location, r["callback"], r["at"])
         if r.get("handoff"):
             h = r["handoff"]
             self.emit("call.handoff", {"call": cid, "location": location, "reason": h["reason"], "priority": h["priority"], "to": h["to"]}, key=cid)
@@ -429,6 +464,39 @@ class Service:
             self.emit("booking.created", {"call": cid, "location": location, "booking": b.get("id"), "service": b.get("service"),
                                           "start": b.get("start")}, key=cid)
         return self.s.get("calls", cid)
+
+    def queue_outbox(self, entries):
+        """The calendar, CRM and text requests of a finished call, one job each: a failure is retried and never undoes a booking."""
+        for i, e in enumerate(entries):
+            self.jobs.enqueue("outbox.send", {"entry": e, "call": e["call_id"]}, key=f"outbox:{e['call_id']}:{i}:{e['action']}", max_attempts=6)
+
+    def _promise(self, cid, location, cb, at):
+        cbid = f"CB-{301 + sum(self.s.counts('callbacks').values())}"
+        reason = cb.get("reason")
+        row = {"id": cbid, "call": cid, "location": location, "phone": cb.get("phone"), "reason": reason, "priority": W.priority(reason),
+               "due": cb["due"], "state": "open", "promised_at": at}
+        self.s.put("callbacks", cbid, row, status="open")
+        self.audit.record("agent", "callback.promised", f"callback:{cbid}", {"call": cid, "due": cb["due"], "priority": row["priority"]}, role="system")
+        self.emit("callback.created", {k: row[k] for k in ("id", "call", "location", "reason", "priority", "due")}, key=cbid)
+        return row
+
+    def transfer_missed(self, cid, callback, events=None):
+        """A recorded hand-off that nobody picked up: the call now ends in a callback. Repeats change nothing."""
+        with self.s.tx():
+            row = self.s.get("calls", cid)
+            if row is None:
+                raise KeyError(cid)
+            if row.get("callback"):
+                return row["callback"]
+            cur = {k: v for k, v in row.items() if not k.startswith("_")} | {"callback": callback, "outcome": "callback"}
+            if events is not None:
+                cur["events"] = events
+            self.s.put("calls", cid, cur, status="callback")
+            cb = self._promise(cid, cur["location"], callback, cur["at"])
+            self.jobs.enqueue("slack.alert", {"key": f"unanswered:{cid}", "channel": self.s.setting("alert_channel"),
+                                              "text": f"Nobody picked up call {cid} at {cur['location']} ({(callback.get('reason') or '').replace('_', ' ')}): "
+                                                      f"callback {cb['id']} is {cb['priority']}"}, key=f"slack:unanswered:{cid}")
+            return callback
 
     def calls(self, who, outcome=None, location=None, q=None, review=False, day=None, limit=50, offset=0):
         self._need(who, "read", "calls")
@@ -459,7 +527,7 @@ class Service:
 
     # ---------- callback queue ----------
     def _local_now(self):
-        return datetime.strptime(OB.local(self._now(), -5).strftime("%Y-%m-%dT%H:%M"), "%Y-%m-%dT%H:%M")
+        return local_time(self._now(), self.clinic.data["timezone"])
 
     def callbacks(self, who, state=None):
         self._need(who, "read", "callbacks")
@@ -472,6 +540,9 @@ class Service:
 
     def work_callback(self, who, cbid, action, note="", expect_version=None, at=None):
         self._need(who, "callbacks.work", f"callback:{cbid}")
+        if action not in ("claim", "done", "release"):
+            raise KeyError(action)
+        note = str(note or "").strip()[:1000]
         row = self.s.get("callbacks", cbid)
         if row is None:
             raise KeyError(cbid)
@@ -492,10 +563,11 @@ class Service:
         elif action == "release":
             if cur["state"] != "claimed":
                 raise ValueError(f"callback is {cur['state']}")
+            if cur.get("claimed_by") != who and self._role(who) != "Practice manager":
+                self._deny(who, "callbacks.work", f"callback:{cbid}", f"{self.roles.user(cur['claimed_by'])['name']} is calling this person")
             cur |= {"state": "open", "claimed_by": None}
-        else:
-            raise KeyError(action)
-        version = self.s.put("callbacks", cbid, cur, status=cur["state"], expect_version=expect_version)
+        # always against the version just read: two people clicking at once can't both win
+        version = self.s.put("callbacks", cbid, cur, status=cur["state"], expect_version=row["_version"])
         self.audit.record(who, f"callback.{action}", f"callback:{cbid}", {"note": note} if note else {}, role=self._role(who))
         return cur | {"version": version}
 
@@ -505,8 +577,12 @@ class Service:
         rows = [{k: v for k, v in c.items() if not k.startswith("_")} for c in self.s.list("callbacks", limit=5000)]
         out = []
         for c in W.overdue(rows, now, grace):
-            c["escalated"] = now.strftime("%Y-%m-%dT%H:%M")
-            self.s.put("callbacks", c["id"], c, status=c["state"])
+            with self.s.tx():  # re-read: someone may have claimed or closed it since the list was loaded
+                c = {k: v for k, v in self.s.get("callbacks", c["id"]).items() if not k.startswith("_")}
+                if c["state"] == "done" or c.get("escalated"):
+                    continue
+                c["escalated"] = now.strftime("%Y-%m-%dT%H:%M")
+                self.s.put("callbacks", c["id"], c, status=c["state"])
             late = round((now - datetime.strptime(c["due"], "%Y-%m-%dT%H:%M")).total_seconds() / 60)
             self.audit.record("system", "callback.overdue", f"callback:{c['id']}", {"late_minutes": late, "priority": c["priority"]}, role="system")
             self.jobs.enqueue("slack.alert", {"key": f"overdue:{c['id']}", "channel": self.s.setting("alert_channel"),
@@ -547,9 +623,8 @@ class Service:
     # ---------- outgoing webhooks ----------
     def subscribe(self, who, url, events):
         self._need(who, "webhooks.manage", "subscriptions")
-        if not url.startswith("https://"):
-            raise ValueError("webhook URLs must use https")
-        bad = [e for e in events if e not in EVENTS]
+        netguard.check_url(url)
+        bad = [e for e in events if e not in EVENTS] if isinstance(events, list) and all(isinstance(e, str) for e in events) else ["?"]
         if bad or not events:
             raise ValueError(f"unknown events {bad}; choose from {list(EVENTS)}")
         secret = "whsec_" + self.keys.token(18)
@@ -606,7 +681,7 @@ class Service:
         if rows:
             w = csv.DictWriter(buf, fieldnames=list(rows[0]))
             w.writeheader()
-            w.writerows(rows)
+            w.writerows({k: csv_cell(v) for k, v in r.items()} for r in rows)
         return buf.getvalue()
 
     # ---------- operations ----------
@@ -629,8 +704,14 @@ class Service:
                 raise ValueError(f"{key} must be between {lo} and {hi}")
         if key == "provider" and value not in SECRET:
             raise ValueError(f"provider must be one of {sorted(SECRET)}")
+        if key in ("caller_id", "alert_channel", "prompt_version", *SECRET.values()) and not (isinstance(value, str) and 0 < len(value) <= 200):
+            raise ValueError(f"{key} must be text")
+        if key == "prompt_version":
+            raise ValueError("a prompt version goes live through the regression suite, not here")
         old = self.s.setting(key)
         self.s.set_setting(key, value)
+        if key == "rate_per_minute":
+            self.limits.per_minute = value
         hide = key in SECRET.values()
         self.audit.record(who, "settings.changed", key, {"old": "(hidden)" if hide else old, "new": "(hidden)" if hide else value}, role=self._role(who))
 
@@ -651,6 +732,12 @@ class Service:
                 "webhook_events": self.hooks.recent(100), "callbacks": [{k: v for k, v in c.items() if k != "events"} for c in self.callbacks("omar")],
                 "quality": self.quality(), "alerts": [dict(c) for c in self.adapters["slack"].calls],
                 "deliveries": [dict(c) for c in self.adapters["webhooks"].calls]}
+
+
+def csv_cell(v):
+    """What a caller said must not run as a formula when the export is opened in a spreadsheet."""
+    s = str(v)
+    return "'" + s if s[:1] in "=+-@\t\r" and s and not s.lstrip("+-").replace(".", "", 1).isdigit() else v
 
 
 def inbound_week(svc, calls, tick):
@@ -691,7 +778,7 @@ def demo_run(path=":memory:", evals=None, calls=None):
         from .sim import run_evals
         evals = run_evals()
     clock = [1795438800.0]  # 2026-11-23 08:00 Eastern (13:00 UTC), a Monday
-    svc = Service(Store(path, clock=lambda: clock[0]))
+    svc = Service(Store(path, clock=lambda: clock[0]), demo=True)
     tick = lambda s: clock.__setitem__(0, clock[0] + s)  # noqa: E731
     if calls is None:
         from .evals import run_all

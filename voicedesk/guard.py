@@ -3,28 +3,57 @@ from __future__ import annotations
 
 import re
 
-EMERGENCY = [r"\bswell(ing|ed|en)?\b", r"\bswollen\b", r"\bbleed(ing)?\b", r"\bknocked out\b", r"\b(severe|unbearable|excruciating) pain\b",
-             r"\bcan'?t (breathe|swallow)\b", r"\bfever\b.*\btooth\b|\btooth\b.*\bfever\b"]
+# Trouble breathing or swallowing: 911 is the first thing the caller hears, before any transfer.
+AIRWAY = [r"\b(can'?t|can ?not|unable to|hard to|trouble|difficulty|struggling to) (breath(e|ing)?|swallow(ing)?)\b", r"\bchoking\b",
+          r"\bthroat (is |feels )?(closing|swelling|swollen)\b",
+          r"\bno (puedo|puede) (respirar|tragar)\b", r"\bme ahogo\b", r"\b(me|le) cuesta (respirar|tragar)\b"]
+EMERGENCY = AIRWAY + [
+    r"\bswell(ing|ed|en|s)?\b", r"\bswollen\b", r"\bbleed(ing|s)?\b", r"\bbled\b",
+    r"\bknock(ed|s|ing)?[ -]out\b", r"\bknock(ed|s)? (\w+ ){1,4}out\b", r"\b(tooth|teeth) (just )?(fell|came|got knocked|was knocked|were knocked) out\b",
+    r"\b(severe|unbearable|excruciating|extreme|terrible|worst) (\w+ )?pain\b", r"\babscess", r"\bbroke(n)? (my |his |her |their )?jaw\b",
+    r"\bfever\b.*\b(tooth|teeth|gum|jaw)\b|\b(tooth|teeth|gum|jaw)\b.*\bfever\b", r"\bemergency\b",
+    r"\bhinchad[oa]s?\b", r"\bhinchazón\b", r"\bsangr(e|a|ando|ado)\b", r"\bdolor (muy )?(fuerte|severo|insoportable|terrible)\b",
+    r"\bemergencia\b", r"\burgencia\b", r"\bse (me|le) (cayó|salió|rompió) (un|el) diente\b"]
 HUMAN = [r"\b(real|actual) person\b", r"\bhuman\b", r"\bspeak to (someone|somebody|a person|the office|reception)\b",
          r"\btalk to (someone|somebody|a person)\b", r"\bmanager\b", r"\boperator\b"]
 MEDICAL = [r"\bshould i take\b", r"\bantibiotic", r"\bibuprofen\b|\btylenol\b|\bpainkiller", r"\bdos(e|age)\b",
            r"\bprescri", r"\bis (it|this) (normal|infected|serious)\b", r"\bwhat should i do about\b"]
 ANGRY = [r"\bridiculous\b", r"\bfurious\b", r"\bterrible service\b", r"\bunacceptable\b", r"\bsue\b"]
 YES = re.compile(r"\b(yes|yeah|yep|yup|correct|that'?s right|sounds good|that works|please do|go ahead|book it|perfect)\b", re.I)
-NO = re.compile(r"\b(no|nope|not right|wrong|actually)\b", re.I)
+# A yes with any of these in it is not a clear yes: the change is read back again instead of made.
+NO = re.compile(r"\b(no|nope|nah|not|don'?t|wrong|actually|instead|wait|hold on|but)\b", re.I)
+NO_BUT_FINE = re.compile(r"\b(no (problem|worries|that'?s (right|correct|fine|good))|why not|not a problem|don'?t worry)\b", re.I)
+
+
+def _plain(text: str) -> str:
+    """Speech-to-text sends curly apostrophes and odd spacing; the patterns are written with plain ones."""
+    return re.sub(r"\s+", " ", (text or "").replace("\u2019", "'").replace("\u2018", "'"))
 
 
 def _any(patterns, text: str) -> bool:
-    t = text.lower()
+    t = _plain(text).lower()
     return any(re.search(p, t) for p in patterns)
+
+
+EMERGENCY_SAY = ("That sounds like it needs to be seen today. I'm putting you through to our team right now so they can fit you in. "
+                 "If the swelling affects your breathing or swallowing, please hang up and call 911.")
+SPANISH_ONLY = re.compile(r"[ñáéíóú]|\b(no puedo|me ahogo|me cuesta|le cuesta|hinchad|sangr|dolor|emergencia|urgencia|diente)", re.I)
+
+
+def emergency_in_english(text: str) -> bool:
+    return not SPANISH_ONLY.search(text or "")
+
+
+def emergency(text: str) -> str | None:
+    """'airway', 'urgent' or None. Checked first on every turn, in English and Spanish, however noisy the line."""
+    return "airway" if _any(AIRWAY, text) else "urgent" if _any(EMERGENCY, text) else None
 
 
 def precheck(text: str) -> dict | None:
     """Check the caller's words before the model sees them. Returns an override or None."""
-    if _any(EMERGENCY, text):
+    if emergency(text):
         return {"rule": "emergency", "handoff": True, "priority": "urgent",
-                "say": "That sounds like it needs to be seen today. I'm putting you through to our team right now so they can fit you in. "
-                       "If the swelling affects your breathing or swallowing, please hang up and call 911."}
+                "say": EMERGENCY_SAY}
     if _any(HUMAN, text):
         return {"rule": "asked_for_person", "handoff": True, "priority": "normal",
                 "say": "Of course. I'm transferring you to the front desk now."}
@@ -38,7 +67,8 @@ def precheck(text: str) -> dict | None:
 
 
 def is_yes(text: str) -> bool:
-    return bool(YES.search(text)) and not re.search(r"\bnot\b", text.lower())
+    t = _plain(text)
+    return bool(YES.search(t)) and not NO.search(NO_BUT_FINE.sub(" ", t))
 
 
 def grounded(reply: str, source: str) -> list:
@@ -46,10 +76,20 @@ def grounded(reply: str, source: str) -> list:
     problems = []
     if not source:
         return ["cites a knowledge-base section that doesn't exist"]
-    for tok in re.findall(r"\$\d[\d,]*|\b\d{1,2}(?::\d\d)?\s?(?:am|pm)\b|\b\d+\b", reply.lower()):
-        if tok.replace(" ", "") not in source.lower().replace(" ", ""):
+    allowed = {_norm(t) for t in FIGURES.findall(source.lower())}
+    allowed |= {re.sub(r"[^\d:]", "", t) for t in allowed if t.endswith(("am", "pm"))}  # "8am to 5pm" may be read as "8 to 5"
+    for tok in FIGURES.findall(reply.lower()):
+        if _norm(tok) not in allowed:
             problems.append(f"'{tok}' is not in the knowledge base")
     return problems
+
+
+FIGURES = re.compile(r"\$\d[\d,]*(?:\.\d+)?|\b\d{1,2}(?::\d\d)?\s?(?:am|pm)\b|\b\d[\d,]*(?:\.\d+)?\b")
+
+
+def _norm(tok: str) -> str:
+    """A whole figure, so $14 does not pass because the source says $145."""
+    return re.sub(r"\.00$", "", re.sub(r"[\s,]", "", tok)).replace(":00", "")
 
 
 SPANISH = re.compile(r"\b(hola|quisiera|necesito|cita|limpieza|por favor|habla|español|buenos|buenas|gracias|dentista)\b", re.I)

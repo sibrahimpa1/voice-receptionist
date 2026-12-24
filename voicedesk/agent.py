@@ -16,6 +16,7 @@ Hard rules enforced here:
 from __future__ import annotations
 
 import json
+import logging
 import random
 import re
 import time
@@ -25,6 +26,9 @@ from pathlib import Path
 
 from . import guard
 from .clinic import ROOT, Clinic, _t, normalize_phone, say_time
+
+log = logging.getLogger("voice.call")
+TOOLS = ("find_slots", "choose", "book", "lookup_booking", "cancel", "answer", "end_call")
 
 SYSTEM = """You are the phone receptionist of a dental practice. Reply with JSON only:
 {"say": "...", "tool": null | "find_slots" | "choose" | "book" | "lookup_booking" | "cancel" | "answer" | "end_call",
@@ -61,7 +65,7 @@ class Call:
         self.outcome, self.handoff, self.booking, self.callback = None, None, None, None
         self.done = False
         self.n = -1
-        self.silences = self.low_conf = 0
+        self.silences = self.low_conf = self.model_failures = 0
         self.at = clinic.now.strftime("%Y-%m-%dT%H:%M")
         self.lang = "en"
 
@@ -111,7 +115,13 @@ class Call:
             return self._keypad(str(meta["digits"]))
         if meta.get("barge_in"):
             self._barge_in(meta.get("heard"))
-        if guard.language(caller) == "es":
+        spanish = guard.language(caller) == "es"
+        danger = guard.emergency(caller)
+        if danger:  # before language, line quality and everything else: a noisy or Spanish emergency is still one
+            self.lang = "es" if spanish or not guard.emergency_in_english(caller) else "en"
+            self._rule("emergency", "caller's words matched the rule before the model ran", "handoff")
+            return self._handoff("emergency", "urgent", self._emergency_words(danger))
+        if spanish:
             self.lang = "es"
             self._rule("spanish_caller", "caller is speaking Spanish", "bilingual line")
             return self._handoff("spanish_caller", "normal",
@@ -127,17 +137,51 @@ class Call:
             self._agent(pre["say"], "rule")
             return pre["say"]
         t0 = time.perf_counter()
-        action = self.model.next(self.state, caller, self.n)
-        self._llm_ms = (time.perf_counter() - t0) * 1000
+        try:
+            action = self.model.next(self.state, caller, self.n)
+            if not isinstance(action, dict):
+                raise TypeError("the model did not return an action")
+        except Exception as exc:  # noqa: BLE001 - a timeout or an outage must never drop the call
+            log.warning("model failed", extra={"ctx": {"call": self.id, "turn": self.n, "error": type(exc).__name__}})
+            return self._model_down("no answer from the model")
+        finally:
+            self._llm_ms = (time.perf_counter() - t0) * 1000
         self._used_model = True
-        self._fields(action.get("fields") or {})
-        tool, args = action.get("tool"), action.get("args") or {}
-        handler = getattr(self, f"_t_{tool}", None) if tool else None
-        if handler:
-            return handler(args, action, caller)
-        say = action.get("say", "")
-        self._agent(say)
-        return say
+        try:
+            self._fields(action.get("fields") if isinstance(action.get("fields"), dict) else {})
+            tool, args = action.get("tool"), action.get("args") if isinstance(action.get("args"), dict) else {}
+            handler = getattr(self, f"_t_{tool}", None) if tool in TOOLS else None
+            action["say"] = action["say"] if isinstance(action.get("say"), str) else ""
+            if handler:
+                said = handler(args, action, caller)
+            else:
+                said = action["say"]
+                if not said.strip():
+                    return self._model_down("the model returned nothing to say")
+                self._agent(said)
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            log.warning("model action refused", extra={"ctx": {"call": self.id, "turn": self.n, "error": type(exc).__name__}})
+            return self._model_down("the model asked for something that makes no sense")
+        self.model_failures = 0
+        return said
+
+    def _model_down(self, why: str) -> str:
+        """One failed turn is asked again; the second in a row goes to a person, or becomes a callback."""
+        self.model_failures += 1
+        if self.model_failures == 1:
+            return self._agent_text("Sorry, I missed that. Could you say it once more?")
+        self._rule("agent_unavailable", f"{why}, twice in a row", "handoff")
+        return self._handoff("agent_unavailable", "normal", "I'm having trouble on my side, so I'm putting you through to the front desk.")
+
+    def _emergency_words(self, danger: str) -> str:
+        es = self.lang == "es"
+        if danger == "airway":
+            return ("Si no puede respirar o tragar, cuelgue y llame al 911 ahora mismo. Si no, espere en la línea: le comunico con nuestro equipo." if es else
+                    "If you can't breathe or swallow, hang up and call 911 right now. Otherwise stay on the line: I'm connecting you to our team.")
+        if es:
+            return ("Eso hay que verlo hoy. Le comunico ahora mismo con nuestro equipo. "
+                    "Si la hinchazón le afecta la respiración o al tragar, cuelgue y llame al 911.")
+        return guard.EMERGENCY_SAY
 
     # ---------- handoff, after hours, voice ----------
     def _handoff(self, reason: str, priority: str, say: str) -> str:
@@ -146,8 +190,9 @@ class Call:
         if not self.clinic.is_open():
             if reason == "emergency":
                 self._rule("after_hours", "the practice is closed", "urgent call sent to the on-call dentist")
-                say = ("That needs to be seen urgently. We're closed right now, so I'm connecting you to our on-call dentist. "
-                       "If the swelling affects your breathing or swallowing, please hang up and call 911.")
+                if say == guard.EMERGENCY_SAY:
+                    say = ("That needs to be seen urgently. We're closed right now, so I'm connecting you to our on-call dentist. "
+                           "If the swelling affects your breathing or swallowing, please hang up and call 911.")
                 self.handoff = {"reason": reason, "priority": "urgent", "to": d["phone_oncall"], "after_hours": True}
                 self.outcome, self.done = "handoff", True
                 self._agent(say, "rule", lang=self.lang)
@@ -166,6 +211,33 @@ class Call:
         self.outcome, self.done = "handoff", True
         self._agent(say, "rule", lang=self.lang)
         return say
+
+    def next_transfer(self) -> dict | None:
+        """The transfer rang out or was busy. An emergency goes on to the on-call dentist; anyone else, or an emergency
+        nobody answered, gets a callback that a person sees at once. Returns the next transfer, or None."""
+        h, d = self.handoff, self.clinic.data
+        tried = h.setdefault("unanswered", [])
+        tried.append(h["to"])
+        if h["reason"] == "emergency" and d["phone_oncall"] not in tried:
+            h["to"] = d["phone_oncall"]
+            self._rule("transfer_unanswered", f"{tried[-1]} did not pick up", "sent to the on-call dentist")
+            self._agent_text("I'm trying our on-call dentist now. Please stay on the line." if self.lang == "en" else
+                             "Voy a intentar con el dentista de guardia. No cuelgue, por favor.")
+            return h
+        urgent = h["reason"] == "emergency"
+        due = self.clinic.now if urgent else self.clinic.now + timedelta(minutes=15) if self.clinic.is_open() else self.clinic.next_open()
+        phone = self.state["phone"] or self.caller_id
+        self._rule("transfer_unanswered", f"{tried[-1]} did not pick up", "callback")
+        self.callback = {"reason": h["reason"], "priority": h["priority"], "due": due.strftime("%Y-%m-%dT%H:%M"), "phone": phone}
+        self.outcome = "callback"
+        if urgent:
+            self._agent_text("I couldn't reach anyone. If this is getting worse, call 911 or go to the nearest emergency room. "
+                             "Our team has been alerted and will call you back as soon as possible." if self.lang == "en" else
+                             "No he podido localizar a nadie. Si empeora, llame al 911 o vaya a urgencias. Nuestro equipo ya está avisado y le llamará lo antes posible.")
+        else:
+            self._agent_text("Nobody could pick up just now, so someone will call you back. Goodbye." if self.lang == "en" else
+                             "Ahora mismo nadie puede atenderle. Le devolveremos la llamada. Adiós.")
+        return None
 
     def _silence(self) -> str:
         self.silences += 1
@@ -250,8 +322,12 @@ class Call:
             self._agent("Is this for a cleaning, a new patient exam, a filling or a whitening consultation?", "rule")
             return self.events[-1]["text"]
         self.state["service"] = service
-        after = datetime.strptime(args["after"], "%Y-%m-%d") if args.get("after") else None
-        slots = self.clinic.find_slots(service, after, args.get("part_of_day"),
+        try:
+            after = datetime.strptime(args["after"], "%Y-%m-%d") if args.get("after") else None
+        except (TypeError, ValueError):
+            after = None  # not a date: search from today
+        part = args.get("part_of_day") if args.get("part_of_day") in ("morning", "afternoon") else None
+        slots = self.clinic.find_slots(service, after, part,
                                        ignore=(self.state["existing"] or {}).get("id"))
         self._tool("find_slots", args, f"{len(slots)} free slots from the calendar")
         lead = (action.get("say") or "").strip()
@@ -264,7 +340,9 @@ class Call:
         start = args.get("start")
         offered = self.state["offered"]
         pick = None
-        if isinstance(opt, int) and 1 <= opt <= len(offered):
+        if self.state["service"] is None:
+            return self._t_find_slots({}, action, caller)
+        if isinstance(opt, int) and not isinstance(opt, bool) and 1 <= opt <= len(offered):
             pick = offered[opt - 1]
         elif start:
             pick = next((s for s in offered if s["start"] == start), None)

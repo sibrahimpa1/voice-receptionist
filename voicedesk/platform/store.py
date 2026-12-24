@@ -1,6 +1,7 @@
 """SQLite store. Ordered migrations, each applied once in its own transaction; the same SQL runs on Postgres with the
 types noted in schema comments. Records are JSON documents in typed collections, so each product
 keeps its own domain model and still gets history, search by status and a single backup file."""
+import contextlib
 import json
 import os
 import sqlite3
@@ -40,6 +41,9 @@ MIGRATIONS = [
     (3, [  # lists of calls and callbacks are read newest first and by practice
         "CREATE INDEX IF NOT EXISTS records_updated ON records (collection, updated_at)",
     ]),
+    (4, [  # a job claimed by a worker that died is picked up again when its lease runs out
+        "ALTER TABLE jobs ADD COLUMN lease_until REAL",
+    ]),
 ]
 
 
@@ -52,12 +56,33 @@ class Store:
         self.path, self.clock = path, clock
         if path != ":memory:":
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=20)
         self.db.row_factory = sqlite3.Row
         if path != ":memory:":
             self.db.execute("PRAGMA journal_mode=WAL")
         self.lock = threading.RLock()
+        self._depth = 0
         self.migrate()
+
+    @contextlib.contextmanager
+    def tx(self):
+        """All or nothing, and one writer at a time across threads and processes (the API and the worker share the file).
+        Everything read inside is still true when it is written. Nested use joins the outer transaction."""
+        with self.lock:
+            if self._depth:
+                yield self
+                return
+            self.db.execute("BEGIN IMMEDIATE")
+            self._depth = 1
+            try:
+                yield self
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+            else:
+                self.db.execute("COMMIT")
+            finally:
+                self._depth = 0
 
     def migrate(self):
         """Apply every migration newer than the database, in order, each in its own transaction."""
@@ -68,7 +93,10 @@ class Store:
             for version, statements in MIGRATIONS:
                 if version in done:
                     continue
-                self.db.execute("BEGIN")
+                self.db.execute("BEGIN IMMEDIATE")
+                if self.db.execute("SELECT 1 FROM migrations WHERE version=?", (version,)).fetchone():  # another process got here first
+                    self.db.execute("ROLLBACK")
+                    continue
                 try:
                     for sql in statements:
                         self.db.execute(sql)
@@ -90,7 +118,7 @@ class Store:
     # records
     def put(self, collection, id, data, status=None, expect_version=None):
         now = self.clock()
-        with self.lock:
+        with self.tx():
             row = self.db.execute("SELECT version FROM records WHERE collection=? AND id=?", (collection, id)).fetchone()
             if row is None:
                 self.db.execute("INSERT INTO records VALUES (?,?,?,?,1,?,?)", (collection, id, status, json.dumps(data), now, now))
