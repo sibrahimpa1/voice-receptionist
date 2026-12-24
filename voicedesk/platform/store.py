@@ -44,6 +44,13 @@ MIGRATIONS = [
     (4, [  # a job claimed by a worker that died is picked up again when its lease runs out
         "ALTER TABLE jobs ADD COLUMN lease_until REAL",
     ]),
+    (5, [  # what was sent to outside systems: written before sending, closed with the id they gave
+        """CREATE TABLE IF NOT EXISTS sends (
+            key TEXT PRIMARY KEY, subject TEXT, seq INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, ref TEXT,
+            started_at REAL NOT NULL, sent_at REAL NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS sends_subject ON sends (subject, seq)",
+        "CREATE INDEX IF NOT EXISTS sends_ref ON sends (ref)",
+    ]),
 ]
 
 

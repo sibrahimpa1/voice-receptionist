@@ -115,7 +115,9 @@ def make_app(model_factory=None, clinic=None, clock=None, deliver_outbox: bool =
     from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import Response
 
-    from .integrations import deliver, outbox
+    from .delivery import Courier, e164, request, token as keys_for
+    from .integrations import outbox
+    from .platform.store import Store
     from .platform.shield import Shield
     from .providers import form as parse_form
     from .providers import public_url, verify
@@ -150,9 +152,22 @@ def make_app(model_factory=None, clinic=None, clock=None, deliver_outbox: bool =
 
     def text_code(phone, code):
         """Straight out, not through the queue: the caller is waiting. False (no keys, or Twilio refused) hands the call to a person."""
-        e = {"system": "Twilio SMS", "action": "send code", "method": "POST", "url": "https://api.twilio.com/2010-04-01/Accounts/{TWILIO_ACCOUNT_SID}/Messages.json",
-             "body": {"To": phone, "From": "{TWILIO_NUMBER}", "Body": f"{code} is your code for {clinic.data['name'].split(' (')[0]}. Only read it out if you called us."}}
-        return deliver(e, timeout=5)["status"].startswith("sent")
+        if not keys_for("Twilio SMS"):
+            return False
+        try:
+            return request("Twilio SMS", "POST", "https://api.twilio.com/2010-04-01/Accounts/{TWILIO_ACCOUNT_SID}/Messages.json", {
+                "To": e164(phone), "From": "{TWILIO_NUMBER}", "Body": f"{code} is your code for {clinic.data['name'].split(' (')[0]}. Only read it out if you called us."}, 5)[0] < 300
+        except OSError:
+            return False
+
+    def send_all(result):
+        courier, out = Courier(Store()), []
+        for i, e in enumerate(result["outbox"]):
+            try:
+                out.append(courier.send(e, f"outbox:{result['id']}:{i}", seq=i))
+            except Exception as exc:  # noqa: BLE001 - one system being down doesn't stop the others
+                out.append({**e, "status": f"failed: {exc}"})
+        result["outbox"] = out
 
     def open_session(f: dict) -> Session:
         sid, now = f["CallSid"], time.monotonic()
@@ -191,9 +206,12 @@ def make_app(model_factory=None, clinic=None, clock=None, deliver_outbox: bool =
                 s.recorded = False
                 log.error("call not stored", extra={"ctx": {"call": call.id, "error": type(exc).__name__}})
                 return
-            service.jobs.run_due()
-        elif deliver_outbox:
-            threading.Thread(target=lambda: result.update(outbox=[deliver(e) for e in result["outbox"]]), daemon=True).start()
+            if deliver_outbox:  # several requests to other systems: the caller, still on the line, doesn't wait for them
+                threading.Thread(target=service.jobs.run_due, daemon=True).start()
+            else:
+                service.jobs.run_due()
+        elif deliver_outbox:  # no database: sent once, with no second try
+            threading.Thread(target=send_all, args=(result,), daemon=True).start()
 
     def answer(call, reply: str) -> str:
         if call.handoff and call.outcome == "handoff":

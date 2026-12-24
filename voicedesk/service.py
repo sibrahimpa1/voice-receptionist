@@ -26,6 +26,7 @@ from . import outbound as OB
 from . import providers as PV
 from . import watch as W
 from .clinic import LOCATIONS, StoredClinic, load as load_clinic, local_time, normalize_phone, say_time
+from .delivery import Courier
 from .platform import netguard
 from .platform.access import ApiKeys, RateLimit, WebhookLog, event_id, sign
 from .platform.adapters import Mock
@@ -130,6 +131,7 @@ class Service:
         self.s = store or Store()
         self.audit = Audit(self.s)
         self.jobs = Jobs(self.s, self.audit, base_delay=60)
+        self.courier = Courier(self.s)
         self.roles = Roles(USERS, PERMISSIONS)
         self.data = OB.load()
         self.dnc = set(self.data["dnc"])
@@ -188,11 +190,8 @@ class Service:
 
         @self.jobs.handler("outbox.send")
         def send(p, job):
-            from .integrations import deliver
-            r = deliver(p["entry"])
-            if r["status"].startswith("failed"):
-                raise ConnectionError(f"{r['system']}: {r['status']}")
-            return {"system": r["system"], "status": r["status"]}
+            r = self.courier.send(p["entry"], job["idempotency_key"], seq=job["id"])
+            return {"system": r["system"], "status": r["status"], "ref": r.get("ref")}
 
         @self.jobs.handler("opening.offer")
         def offer(p, job):

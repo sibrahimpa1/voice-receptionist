@@ -50,7 +50,7 @@ curl "localhost:8001/api/callbacks?state=open" -H 'X-API-Key: vd_...'
 curl -X POST localhost:8001/api/callbacks/CB-309/claim -H 'X-API-Key: vd_...' -H 'If-Match: 3'
 ```
 
-`docker compose up` is meant to start both. `VOICE_AUTH=demo` accepts an `X-User` header instead of a key, for local use only.
+`docker compose up` starts both. `VOICE_AUTH=demo` accepts an `X-User` header instead of a key, for local use only.
 
 A live phone line needs an Anthropic API key and a Twilio number:
 
@@ -62,7 +62,7 @@ export TWILIO_ACCOUNT_SID=... TWILIO_NUMBER=... GOOGLE_CALENDAR_TOKEN=... CALCOM
 VOICEDESK_LIVE=1 uvicorn voicedesk.live:app --port 8000
 ```
 
-In Twilio, point "A call comes in" to `/voice` and "Call status changes" to `/status`, both POST. Point incoming texts to
+Run `python -m voicedesk worker` next to it, so failed requests are tried again. In Twilio, point "A call comes in" to `/voice` and "Call status changes" to `/status`, both POST. Point incoming texts to
 `/api/providers/twilio/sms` on the API.
 
 ## How a call runs
@@ -83,6 +83,7 @@ after the call ─► checked summary ─► calendar, HubSpot, text message
 | `clinic.py` | Practices, slot rules, booking, opening hours |
 | `flow.py`, `identity.py`, `openings.py` | Routing, caller identity, cancelled times |
 | `service.py`, `api.py` | Stored calls, callbacks, campaigns, webhooks; the HTTP API |
+| `integrations.py`, `delivery.py` | Requests after a call; sending each one once |
 | `outbound.py`, `providers.py` | Calling rules, lead scoring; Twilio, Vapi and Retell |
 | `watch.py` | Late callbacks, daily quality drift |
 | `live.py` | The Twilio line and the Claude model |
@@ -95,6 +96,8 @@ after the call ─► checked summary ─► calendar, HubSpot, text message
   "call 911" before anything else. A transfer nobody answers moves to the next phone and ends in an urgent callback.
 - **A model failure never ends a call.** One bad turn is asked again, the second goes to a person.
 - **The calendar is the source of truth.** A failed text or CRM write is retried as a job and never undoes a booking.
+- **Intent first, then the request.** What is about to be sent to a calendar, HubSpot or Twilio is saved before it goes out and closed with
+  the id that comes back. After a crash or a timeout, the next attempt looks for it there first.
 - **Repeats and crashes are safe.** A repeated webhook gets the same answer. A call is stored in one transaction with the callback it
   promised. A job whose worker died is taken over when its lease runs out.
 - **Closed by default.** The phone line and every webhook refuse requests without a valid signature. Outgoing webhooks go to public
@@ -113,9 +116,13 @@ after the call ─► checked summary ─► calendar, HubSpot, text message
   model performs. Timings in the demo are simulated.
 - Not run against real services: the Claude model path, texted codes, HubSpot, Google Calendar, Cal.com, Vapi and Retell are built to
   their request formats and tested offline.
-- With a HubSpot key, the note after a call still carries a placeholder instead of the contact's id, so linking the two needs finishing.
 - A live call's state is in memory, so the phone line runs as one process. SQLite is the only store.
-- Calendar writes and texts are sent at least once: a crash between sending and saving can repeat one.
+- After a crash the other system is asked before anything is sent again. That is certain only for Google Calendar, which takes our event
+  id. Twilio's message API, HubSpot and Cal.com document no idempotency key for these requests, so they are searched by the text, a
+  reference in the note and the booking id. If a record shows up there more than a minute late, a repeat is still possible.
+- Reminder and waiting-list texts, Slack alerts and outbound dialling go to stand-ins that record the request; only the requests
+  after an inbound call, the texted code and, with `VOICE_SEND_WEBHOOKS=1`, outgoing webhooks are sent for real.
+- Moving a visit to a different provider doesn't yet move the event between their two Google calendars.
 - Users are a fixed table, and roles apply to both practices.
 - It is not certified for health data. Review consent, recording and privacy rules before using it with real patients.
 

@@ -340,12 +340,14 @@ def test_a_caller_who_hangs_up_still_leaves_a_record():
 
 
 def test_a_failed_calendar_or_crm_request_is_retried(monkeypatch):
-    from voicedesk import integrations
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "x")
+    monkeypatch.setenv("TWILIO_ACCOUNT_SID", "AC1")
     t = [1795438800.0]
     svc = Service(Store(clock=lambda: t[0]), demo=True)
-    out = iter(["failed: 503", "sent 200"])
-    monkeypatch.setattr(integrations, "deliver", lambda e: dict(e, status=next(out)))
-    svc.queue_outbox([{"system": "HubSpot", "action": "add call note", "call_id": "C-1"}])
+    out = iter([(503, {}), (200, {"messages": []}), (200, {"sid": "SM1"})])  # refused, looked up, sent
+    svc.courier.http = lambda *a: next(out)
+    svc.queue_outbox([{"system": "Twilio SMS", "action": "send text", "method": "POST", "url": "https://api.twilio.com/x",
+                       "body": {"To": "+15555550188", "From": "x", "Body": "hi"}, "call_id": "C-1"}])
     svc.jobs.run_due()
     t[0] += 120
     svc.jobs.run_due()
