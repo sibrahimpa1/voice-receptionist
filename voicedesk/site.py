@@ -70,11 +70,14 @@ def build(data: dict, out: Path) -> Path:
         "facts": [flow.facts(c) for c in calls], "emergency": guard.EMERGENCY,
     }
     html = (WEB / "index.html").read_text(encoding="utf-8")
-    for mark, name in {"/*__CSS__*/": "app.css", "/*__FLOW__*/": "flow.js", "/*__OPENINGS__*/": "openings.js", "/*__APP__*/": "app.js"}.items():
+    for mark, name in {"/*__CSS__*/": "app.css", "/*__ICONS__*/": "icons.js", "/*__FLOW__*/": "flow.js", "/*__OPENINGS__*/": "openings.js", "/*__APP__*/": "app.js"}.items():
         html = html.replace(mark, (WEB / name).read_text(encoding="utf-8"))
     html = html.replace("/*__DATA__*/null", json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
+    (out.parent / "font").mkdir(exist_ok=True)
+    for f in (WEB / "font").iterdir():
+        shutil.copy2(f, out.parent / "font" / f.name)
     if audio:
         (out.parent / "audio").mkdir(exist_ok=True)
         for f in (ROOT / "recordings" / "audio").glob("*.m4a"):

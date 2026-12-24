@@ -14,7 +14,7 @@ live = ["fastapi<0.130", "uvicorn<0.40", "anthropic>=1,<2"]
 packages = ["voicedesk", "voicedesk.platform"]
 
 [tool.setuptools.package-data]
-voicedesk = ["web/*"]
+voicedesk = ["web/*", "web/font/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

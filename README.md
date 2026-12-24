@@ -8,7 +8,7 @@ may be booked, what may be said and who picks up.
 **[Open the demo](https://sibrahimpa1.github.io/voice-receptionist/)**: made-up data, no sign-in. What you change stays in your
 browser until you reload.
 
-![Changing who picks up when a caller asks for a person, with last week's calls replayed](docs/screenshots/routing.png)
+![A call being answered next to the day's calendar](docs/screenshots/today.png)
 
 ## What is worth a look
 
@@ -24,9 +24,9 @@ browser until you reload.
 - **The callback queue.** Every promised callback has a priority and a due time set in code. Two people can't take the same one, and
   a late one alerts Slack once.
 
-| Callbacks | A sample call | Filling a cancelled time |
+| Call routing | A sample call | Filling a cancelled time |
 |---|---|---|
-| ![Callback queue](docs/screenshots/desk.png) | ![Sample call with audio](docs/screenshots/call.png) | ![Schedule and waiting list](docs/screenshots/schedule.png) |
+| ![Who picks up for each kind of call](docs/screenshots/routing.png) | ![Sample call with audio](docs/screenshots/call.png) | ![Schedule and waiting list](docs/screenshots/schedule.png) |
 
 ## Run it
 
@@ -132,4 +132,4 @@ Practices, patients, phone numbers and calls are made up. The audio uses macOS s
 
 ## License
 
-MIT
+MIT. The console ships Plus Jakarta Sans (SIL Open Font License) and Lucide icons (ISC); both licences are in `voicedesk/web/`.

@@ -32,6 +32,21 @@ def test_the_page_is_complete_and_loads_nothing_from_outside(page):
     assert {f.name for f in (page.parent / "audio").glob("*.m4a")} >= {f"{c}.m4a" for c in payload(page)["audio"]}
 
 
+def test_the_font_and_its_licence_travel_with_the_page(page):
+    css = (WEB / "app.css").read_text(encoding="utf-8")
+    for name in re.findall(r"url\([\"']?(font/[^\"')]+)", css):
+        assert (page.parent / name).stat().st_size > 1000
+    assert (page.parent / "font" / "LICENSE.txt").exists()
+    assert not re.search(r"url\([\"']?https?:", css)
+
+
+def test_every_icon_the_console_asks_for_exists():
+    names = set(re.findall(r'^\s*"?([a-z0-9-]+)"?:\s*"<', (WEB / "icons.js").read_text(encoding="utf-8"), re.M))
+    names |= set(re.findall(r'[{,]"?([a-z0-9-]+)"?:"<', (WEB / "icons.js").read_text(encoding="utf-8")))
+    used = set(re.findall(r'\b(?:ic|chip|tile|empty|card|flush)\("([a-z0-9-]+)"', (WEB / "app.js").read_text(encoding="utf-8")))
+    assert used and used <= names
+
+
 def test_no_date_of_birth_or_code_reaches_the_page(page):
     d = payload(page)
     assert '"dob"' not in json.dumps(d)
@@ -54,7 +69,7 @@ def test_links_to_the_earlier_pages_still_open():
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_every_script_parses():
-    for name in ("app.js", "flow.js", "openings.js"):
+    for name in ("app.js", "icons.js", "flow.js", "openings.js"):
         subprocess.run(["node", "--check", str(WEB / name)], check=True, capture_output=True)
 
 
