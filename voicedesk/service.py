@@ -24,6 +24,7 @@ from . import flow as F
 from . import openings as OPN
 from . import outbound as OB
 from . import providers as PV
+from . import rehearsal as RH
 from . import watch as W
 from .clinic import LOCATIONS, StoredClinic, load as load_clinic, local_time, normalize_phone, say_time, to_utc
 from .delivery import Courier
@@ -157,6 +158,7 @@ class Service:
         self.hooks = WebhookLog(self.s)
         self.limits = RateLimit(self.s.clock, per_minute=int(os.environ.get("VOICE_RATE_PER_MINUTE") or 120))
         self.allow_user_header = self.demo
+        self.rehearsals = RH.Rehearsals(self.s.clock)
         for k, v in DEFAULT_SETTINGS.items():
             if self.s.setting(k) is None:
                 self.s.set_setting(k, v)
@@ -248,6 +250,21 @@ class Service:
 
     def _save(self, st, status):
         self.s.put("contacts", st["id"], st, status=status)
+
+    # ---------- test calls ----------
+    def rehearse(self, who, location, at=None, draft=False, other_phone=False):
+        """Start a test call on a copy of the calendar. draft: with the call flow that is not published yet."""
+        self._need(who, "read", "rehearsal")
+        c = self._cal(location)
+        at = RH.parse_at(at, c.now)
+        d = self.s.get("flow", "draft")
+        if draft and not (d and d["_status"] == "open"):
+            raise ValueError("there is no draft to test")
+        return self.rehearsals.start(who, RH.Rehearsal(c, d["flow"] if draft else self.flow(), at, bool(other_phone), bool(int(self.s.setting("identity_always_code")))))
+
+    def rehearse_turn(self, who, rid, text="", unanswered=False):
+        self._need(who, "read", "rehearsal")
+        return self.rehearsals.get(who, rid).turn(str(text or ""), bool(unanswered))
 
     # ---------- call flow ----------
     def _seed(self):

@@ -117,3 +117,10 @@ def language(text: str) -> str:
 
 
 LOW_CONFIDENCE = 0.5  # speech-to-text confidence below this is treated as "didn't catch that"
+
+
+def patterns() -> dict:
+    """The same words for the test call in the browser, so the two can't drift apart."""
+    one = {"yes": YES, "no": NO, "no_but_fine": NO_BUT_FINE, "plain_no": PLAIN_NO, "in_passing": IN_PASSING, "spanish": SPANISH, "spanish_only": SPANISH_ONLY}
+    return {"airway": AIRWAY, "emergency": EMERGENCY, "human": HUMAN, "angry": ANGRY, "medical": MEDICAL, **{k: v.pattern for k, v in one.items()},
+            "say": {k: precheck(w)["say"] for k, w in (("emergency", "emergency"), ("human", "manager"), ("angry", "ridiculous"), ("medical", "antibiotic"))}}

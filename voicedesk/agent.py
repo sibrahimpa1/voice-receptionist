@@ -38,7 +38,7 @@ TOOLS = ("find_slots", "choose", "book", "lookup_booking", "cancel", "answer", "
 SYSTEM = """You are the phone receptionist of a dental practice. Reply with JSON only:
 {"say": "...", "tool": null | "find_slots" | "choose" | "book" | "lookup_booking" | "cancel" | "answer" | "end_call",
  "args": {...}, "fields": {"name": ..., "phone": ..., "service": ...}}
-find_slots args: service (cleaning|new_patient|filling|whitening), part_of_day (morning|afternoon), after (YYYY-MM-DD).
+find_slots args: service (cleaning|new_patient|filling|whitening), part_of_day (morning|afternoon), after (YYYY-MM-DD), at (HH:MM).
 choose args: option (1-3). lookup_booking args: phone, intent (reschedule|cancel). cancel args: none.
 answer args: section (hours|location|insurance|new_patients|cancellation|prices|emergencies).
 Keep "say" short and warm, as spoken. Never give medical advice."""
@@ -368,8 +368,11 @@ class Call:
 
     def _t_find_slots(self, args, action, caller):
         s = self.state
-        if s["mode"] == "cancel" and s["existing"]:  # they asked for other times instead of cancelling
-            s.update({"mode": "reschedule", "awaiting_cancel": False})
+        if s["mode"] == "cancel" and s["existing"]:
+            if args.get("service") in self.clinic.data["services"] and args["service"] != s["existing"]["service"]:  # it stays, and they want another visit
+                s.update({"mode": "book", "existing": None, "awaiting_cancel": False})
+            else:  # they asked for other times instead of cancelling
+                s.update({"mode": "reschedule", "awaiting_cancel": False})
         service = s["existing"]["service"] if s["existing"] else args.get("service") or s["service"]
         if service not in self.clinic.data["services"]:
             self._rule("unknown_service", f"'{service}'", "asked again")
@@ -380,6 +383,11 @@ class Call:
             after = datetime.strptime(args["after"], "%Y-%m-%d") if args.get("after") else None
         except (TypeError, ValueError):
             after = None  # not a date: search from today
+        try:  # a time of day someone asked for: search from there on, so it comes first when it is free
+            hm = datetime.strptime(args["at"], "%H:%M").time() if args.get("at") else None
+            after = datetime.combine((after or self.clinic.now).date(), hm) - timedelta(minutes=30) if hm else after
+        except (TypeError, ValueError):
+            pass
         part = args.get("part_of_day") if args.get("part_of_day") in ("morning", "afternoon") else None
         slots = self.clinic.find_slots(service, after, part,
                                        ignore=(self.state["existing"] or {}).get("id"))

@@ -11,6 +11,7 @@ Every caller is rate-limited (429 with Retry-After). Role checks happen in the s
     POST /api/callbacks/{id}/{claim|release|done}   (If-Match: version)  work the queue
     GET  /api/quality, POST /api/quality/{day}/check                     daily drift against the baseline
     GET  /api/flow, PUT/DELETE /api/flow/draft (If-Match), POST /api/flow/draft/replay, /api/flow/publish, /api/flow/versions/{n}/restore
+    POST /api/rehearsals, /api/rehearsals/{id}/turns                     a test call on a copy of the calendar; nothing is saved or sent
     GET  /api/schedule/{location}/{day}, POST /api/schedule/{location}/visits/{id}/{cancel|reinstate}
     GET  /api/openings, POST /api/openings/{id}/{offer|withdraw}, /api/openings/{id}/offers/{n}/{yes|no}
     GET  /api/waitlist/{location}, POST /api/waitlist
@@ -157,6 +158,15 @@ def make_app(svc=None, evals=None):
     @app.post("/api/flow/versions/{n}/restore")
     def flow_restore(n: int, who: str = Depends(identity)):
         return guard(svc.restore_flow, who, n)
+
+    @app.post("/api/rehearsals", status_code=201)
+    def rehearse(who: str = Depends(identity), location: str = Body("Downtown", embed=True), at: str = Body(None, embed=True),
+                 draft: bool = Body(False, embed=True), other_phone: bool = Body(False, embed=True)):
+        return guard(svc.rehearse, who, location, at, draft, other_phone)
+
+    @app.post("/api/rehearsals/{rid}/turns")
+    def rehearse_turn(rid: str, who: str = Depends(identity), text: str = Body("", embed=True), unanswered: bool = Body(False, embed=True)):
+        return guard(svc.rehearse_turn, who, rid, text, unanswered)
 
     # ---------- schedule, openings, waiting list ----------
     @app.get("/api/schedule/{location}/{day}")

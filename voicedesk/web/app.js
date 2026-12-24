@@ -159,7 +159,7 @@ const cbItem = r => `<a href="#desk/${r.id}">${tile(WIC[r.reason] || "phone-miss
 function today() {
   const open = X.cb.filter(r => r.state !== "done"), done = X.cb.filter(r => r.state === "done" && (r.done_at || NOW).slice(0, 10) === NOW.slice(0, 10)), late = open.filter(isLate).length, s = D.stats, c = CALL[X.sample], mx = Math.max(...s.by_day.map(d => d.calls));
   const free = X.op.filter(o => live(o) && o.state !== "offering");
-  return head("Today", `${longDay(NOW)}, ${time(NOW)}`, `<a class="btn primary" href="#schedule">${ic("calendar-days")}Open schedule</a>`) +
+  return head("Today", `${longDay(NOW)}, ${time(NOW)}`, `<a class="btn primary" href="#test">${ic("phone-incoming")}Test call</a>`) +
    `<div class="stage"><section class="card hero" id="hero" aria-label="Sample call"><div class="row between"><span class="badge"><span class="live"></span>Sample call</span><div class="row"><button class="gb" data-a="sample" data-v="-1" aria-label="Previous call">${ic("chevron-left")}</button><button class="gb" data-a="sample" data-v="1" aria-label="Next call">${ic("chevron-right")}</button></div></div>
      <h2>${esc(c.title)}</h2><div class="bub" id="bub"></div>${deck(D.audio[c.id], "#fff", "rgb(255 255 255/.34)")}<div class="row"><button class="btn" id="snd" data-a="sound"></button><a class="btn" href="#call/${c.id}">Open call${ic("arrow-right")}</a></div></section>
     <section class="card"><div class="card-head">${chip("calendar-days", longDay(dayOf(c)))}<span class="muted">${esc(c.location)}</span><div class="end" id="stst"></div></div><div id="stcal"></div></section></div>
@@ -199,6 +199,57 @@ function work(id, a) {
   note("callback." + {claim: "claimed", release: "released", done: "done"}[a], "callback:" + id);
   if (a === "done") { toast("Callback closed", () => { Object.assign(r, was); note("callback.reopened", "callback:" + id); go("desk/" + id) }); return go("desk") }
   render();
+}
+
+/* ---------- test call ---------- */
+const TW = [["", "Now"], ["2026-11-23T21:00", "Tonight, 9 pm"], ["2026-11-28T11:00", "Saturday, 11 am"]], SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const TRY = ["I'd like to book a cleaning", "I need to move my appointment", "How much is a filling?", "My face is swollen", "Can I speak to a person?"];
+const Q = {loc: null, at: "", other: false, draft: false, call: null, view: null, lines: [], ear: null, loud: false};
+function testStart() {
+  const L = Q.loc = Q.loc || X.loc, f = o => o.offers[o.offers.length - 1]; Q.draft = Q.draft && !!X.draft; if (Q.ear) Q.ear.abort(); if (window.speechSynthesis) speechSynthesis.cancel();
+  const holds = X.op.filter(o => o.location === L && o.state === "offering").map(o => ({id: o.id, provider: o.provider, start: f(o).start, until: f(o).expires, minutes: CL[L].services[f(o).service].minutes}));
+  Q.call = TestCall.start({data: CL[L], bookings: X.visits[L], holds, now: Q.at || NOW, flow: clone(Q.draft ? X.draft : X.live.flow), rules: D.words, otherPhone: Q.other, alwaysCode: !!+X.set.identity_always_code});
+  Q.view = Q.call.first; Q.lines = [{ag: 1, text: Q.view.say}];
+}
+function testTell(v, text) {
+  if (!v) return; if (text != null) Q.lines.push({text: text || "…"});
+  Q.view = v; for (const e of v.events) if (e.who === "rule" || !e.ok) Q.lines.push({sys: 1, icon: e.who === "rule" ? "shield-check" : TIC[e.tool] || "activity", text: e.who === "rule" ? rn(e.rule) : {identity: "Identity not confirmed", book: "Not confirmed yet", cancel: "Not confirmed yet"}[e.tool] || words(e.tool)});
+  else Q.lines.push({sys: 1, icon: TIC[e.tool] || "activity", text: {find_slots: "Checked the calendar", choose: "Time picked", book: "Saved in the calendar", lookup_booking: "Visit opened", cancel: "Visit cancelled", identity: "Identity check", answer: "Checked against Answers"}[e.tool] || words(e.tool)});
+  if (v.text) Q.lines.push({sms: 1, text: v.text}); Q.lines.push({ag: 1, text: v.say});
+  if (Q.loud && window.speechSynthesis) { const u = new SpeechSynthesisUtterance(v.say); u.lang = /[áéíóúñ]/.test(v.say) ? "es-US" : "en-US"; speechSynthesis.cancel(); speechSynthesis.speak(u) }
+  testPaint();
+}
+function testDay() {
+  const v = Q.view, d = CL[Q.loc], own = Q.call.clinic.bookings.filter(b => b.patient !== "Booked"), at = v.chosen || v.offered[0] || (v.booking && !own.some(b => b.id === v.booking.id && b.cancelled) ? v.booking : null) || v.existing || Q.call.visit, date = (at ? at.start : NOW).slice(0, 10), g = [];
+  own.filter(b => !b.cancelled).forEach(b => g.push({...b, minutes: d.services[b.service].minutes, cls: v.booking && b.id === v.booking.id ? "ok" : "ph", a: b.patient, b: time(b.start)}));
+  const m = v.service ? d.services[v.service].minutes : 30, o = v.offered;
+  if (v.chosen) g.push({...v.chosen, minutes: m, cls: "gh", a: "Reading back", b: time(v.chosen.start)});
+  else o.forEach((s, i) => g.push({...s, minutes: Math.min(m, ...o.filter(x => x.provider === s.provider && x.start > s.start && x.start.slice(0, 10) === s.start.slice(0, 10)).map(x => Openings.T(x.start) - Openings.T(s.start))), cls: "gh", a: `Option ${i + 1}`, b: time(s.start)}));
+  return [date, dayGrid(Q.loc, date, {P: 1, ghosts: g})];
+}
+function testPaint() {
+  const box = $("#talk"); if (!box) return; const v = Q.view, [date, grid] = testDay(), over = v.done || Q.call.full(), r = v.ring;
+  box.innerHTML = Q.lines.map(x => x.sys ? `<div class="b sys">${ic(x.icon)}${esc(x.text)}</div>` : x.sms ? `<div class="b sms">${ic("message-square")}<span><b>Text to (555) 555-0150</b>${esc(x.text)}</span></div>` : `<div class="b ${x.ag ? "ag" : "ca"}">${esc(x.text)}</div>`).join(""); box.scrollTop = box.scrollHeight;
+  $("#tcal").innerHTML = grid; $("#tday").textContent = longDay(date);
+  $("#tst").innerHTML = v.outcome ? badge(OUT[v.outcome], OCLS[v.outcome] || "", SIC[v.outcome]) : v.chosen ? badge("Reading it back", "accent") : v.offered.length ? badge(`Offering ${v.offered.length} time${v.offered.length === 1 ? "" : "s"}`, "accent") : "";
+  const again = `<button class="btn" data-a="tnew">${ic("rotate-ccw")}New call</button>`, had = document.activeElement && document.activeElement.closest && document.activeElement.closest("#tact");
+  $("#tact").innerHTML = over ? (r ? `<div class="ringing">${ic("phone-forwarded")}<span><b>${esc(r.name || "Phone")} is ringing</b>${tel(r.number)}, for ${r.seconds} seconds</span></div><div class="row"><button class="btn" data-a="tmiss">Nobody picks up</button>${again}</div>`
+      : `<div class="ringing">${ic(v.callback ? "phone-missed" : v.done ? SIC[v.outcome] || "phone" : "hourglass")}<span><b>${v.callback ? "Callback promised" : v.done ? "Call ended" : "The call is too long"}</b>${v.callback ? when(v.callback.due) : v.done ? esc(OUT[v.outcome]) : "Start a new one"}</span></div><div class="row">${again}</div>`)
+    : `${Q.lines.length < 2 ? `<div class="try">${TRY.map(t => `<button data-a="tsay" data-v="${esc(t)}">${esc(t)}</button>`).join("")}</div>` : ""}<form id="tform" autocomplete="off"><input id="tin" maxlength="300" enterkeyhint="send" placeholder="${Q.ear ? "Listening" : "Say something"}" aria-label="What the caller says">${SR ? `<button type="button" class="gb ${Q.ear ? "on" : ""}" data-a="tmic" aria-pressed="${!!Q.ear}" aria-label="Speak">${ic("mic")}</button>` : ""}<button class="gb send" aria-label="Send">${ic("arrow-up")}</button></form>`;
+  if (had) { const el = $("#tin") || $("#tact .btn"); el.focus({preventScroll: true}) }
+}
+function testCall() {
+  if (!Q.call || Q.draft && !X.draft) testStart();
+  const v = Q.call.visit, L = LOCS.map(l => [l, l]);
+  return head("Test call", "Nothing is saved or sent", "", "desk") + `<div class="row tset">${seg(L, Q.loc, 'data-a="tloc" data-v', "Practice")}<select class="field" data-t="at" aria-label="Time of the call">${opt(TW, Q.at)}</select><select class="field" data-t="other" aria-label="Phone">${opt([["", "Own phone"], ["1", "Another phone"]], Q.other ? "1" : "")}</select>${X.draft ? `<select class="field" data-t="draft" aria-label="Call routing">${opt([["", "Live routing"], ["1", "Draft routing"]], Q.draft ? "1" : "")}</select>` : ""}</div>
+   <div class="stage"><section class="card hero" aria-label="Test call"><dl class="caller"><div><dt>Caller</dt><dd>${TestCall.PATIENT.name}</dd></div><div><dt>Born</dt><dd>April 12, 1990</dd></div>${v ? `<div><dt>Visit</dt><dd>${when(v.start)}</dd></div>` : ""}</dl><div class="bub tlog" id="talk" role="log" aria-label="Conversation" tabindex="0"></div><div id="tact"></div></section>
+   <section class="card"><div class="card-head">${chip("calendar-days", "")}<span class="muted">${esc(Q.loc)}</span><div class="end" id="tst"></div></div><div id="tcal"></div></section></div>`.replace("<h2></h2>", '<h2 id="tday"></h2>');
+}
+function testMic() {
+  if (Q.ear) return Q.ear.stop(); if (window.speechSynthesis) speechSynthesis.cancel();
+  const r = Q.ear = new SR(), mine = Q.call; let heard = ""; r.lang = "en-US"; Q.loud = true;
+  r.onresult = e => { heard = e.results[0][0].transcript }; r.onerror = e => { if (e.error !== "aborted" && e.error !== "no-speech") toast(e.error === "not-allowed" ? "The microphone is blocked for this page" : "Speech is not available here. Type instead") };
+  r.onend = () => { Q.ear = null; if (heard && Q.call === mine) testTell(mine.turn(heard), heard); else testPaint() }; r.start(); testPaint();
 }
 
 /* ---------- calls ---------- */
@@ -337,7 +388,7 @@ const WEEK = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-2
 const endName = (fl, k) => k === "agent" ? "Agent finishes it" : k === "dropped" ? "Cut off" : (fl.destinations[k] || {name: k}).name;
 function routing(id) {
   const fl = FL(), w = can("flow.edit"), dis = w ? "" : "disabled", tab = id === "versions" || id === "phones" ? id : "", tabs = `<div class="seg">${[["emergency", "Routes"], ["phones", "Phones"], ["versions", "Versions"]].map(([k, l]) => `<a href="#routing/${k}" ${tab === (k === "emergency" ? "" : k) ? 'aria-current="page"' : ""}>${l}</a>`).join("")}</div>`;
-  const top = head("Routing", "", flowBar()) + `<div class="row between">${tabs}${tab ? "" : locs(X.loc)}</div>`;
+  const top = head("Routing", "", `<div class="row">${flowBar()}<a class="btn" href="#test" data-a="troute">${ic("phone-incoming")}Test call</a></div>`) + `<div class="row between">${tabs}${tab ? "" : locs(X.loc)}</div>`;
   if (id === "versions") return top + `<section class="card flush"><div class="card-head">${chip("history", "Versions")}</div>${tbl(["Version", "Changes", ""], X.versions.map(v => [two("Version " + v.version, `${esc(user(v.by))}, ${when(v.at)}`), v.changes.map(esc).join("<br>") || esc(v.note), `<div style="text-align:right">${v.version === X.live.version ? badge("Live", "good") : `<button class="btn sm" data-a="restore" data-v="${v.version}" ${dis}>Restore</button>`}</div>`]))}</section>${deny("flow.edit")}`;
   if (id === "phones") return top + `<div class="grid g2">${Object.entries(fl.destinations).filter(([, d]) => d.kind === "phone").map(([k, d]) => { const c = typeof d.hours === "object"; return `<section class="card stack" style="gap:16px"><div class="ptop" style="align-items:center"><span class="tile" style="background:color-mix(in oklab,${DEST(k)} 14%,#fff);color:color-mix(in oklab,${DEST(k)} 72%,#000)">${ic(DIC[k] || "phone")}</span><h2 class="grow" style="font-size:16px">${esc(d.name)}</h2></div><div class="grid g2" style="gap:14px">${LOCS.map(l => `<label class="fl">${esc(l)}<input class="field" value="${esc(d.numbers[l] ? tel(d.numbers[l]).replace("Number withheld", d.numbers[l]) : "")}" data-num="${k}" data-l="${l}" inputmode="tel" ${dis}></label>`).join("")}</div>
      <label class="fl">Staffed<select class="field" data-hrs="${k}" ${dis}>${opt([["practice", "Practice hours"], ["always", "Day and night"], ["own", "Its own hours"]], c ? "own" : d.hours)}</select></label>
@@ -470,7 +521,7 @@ function render() {
   let [v, a, b] = h.split("/"), panel = "";
   if (v === "call") { v = "calls"; a = a || "" } else if (v === "calls") a = undefined;
   if (v === "out") { const c = S.contacts.find(x => x.id === a); v = "outbound"; panel = contact(a); b = a; a = c ? c.campaign : "reminders" }
-  if (!NAV.some(k => k[0] === v)) { v = "desk"; a = undefined }
+  if (v !== "test" && !NAV.some(k => k[0] === v)) { v = "desk"; a = undefined }
   if (v === "desk" && a) panel = callback(a);
   if (v === "schedule") a = a || "day"; if (v === "routing") a = a || "emergency"; if (v === "outbound") a = Object.hasOwn(CAMP, a || "") ? a : "reminders"; if (v === "manage") a = MG.flat().some(x => x[0] === a) ? a : "week";
   const key = v + "/" + (a || ""), pg = v === "desk" ? "desk" : v === "schedule" && a !== "waitlist" ? "schedule" : v === "outbound" ? "outbound" : key, f = document.activeElement, fk = f && f !== document.body && f.id !== "main" && f.id !== "panel" ? [...f.attributes].filter(t => t.name.startsWith("data-") && t.name !== "data-tip" || t.name === "id" || t.name === "href").map(t => `[${t.name}="${CSS.escape(t.value)}"]`).join("") : "", inPanel = f && f.closest && f.closest("#panel");
@@ -478,14 +529,14 @@ function render() {
   $("#foot").innerHTML = `<div class="who"><button data-a="who" aria-haspopup="true" aria-expanded="false"><span class="avatar">${inits(S.users[X.me].name)}</span><span>${esc(S.users[X.me].name)}<small>${esc(S.users[X.me].role)}</small></span></button></div><a href="https://github.com/sibrahimpa1/voice-receptionist">Demo data, GitHub</a>`;
   if (v === "desk" && (P.id !== X.sample || !P.home)) { playerLoad(X.sample); P.home = true; const g = D.audio[X.sample].segments; P.t = still() ? D.audio[X.sample].duration : g[Math.min(1, g.length - 1)].start } else if (v === "calls" && a && (P.id !== a || P.home)) { playerLoad(a); P.home = false } else if (v !== "desk" && !(v === "calls" && a) && P.id) { playerLoad(null); P.home = false }
   P.seen = P.cal = "";
-  $("#main").innerHTML = {desk: () => today(), calls: () => a != null ? call(a) : calls(), schedule: () => schedule(a, b), routing: () => routing(a), outbound: () => outbound(a), manage: () => manage(a)}[v]();
+  $("#main").innerHTML = {desk: () => today(), calls: () => a != null ? call(a) : calls(), schedule: () => schedule(a, b), routing: () => routing(a), outbound: () => outbound(a), manage: () => manage(a), test: () => testCall()}[v]();
   document.title = `${($("#main h1") || {textContent: "Switchboard"}).textContent} - Switchboard`;
   const dl = $("#panel"); if (panel) { const st = dl.scrollTop; dl.innerHTML = panel; if (!dl.open) { dl.showModal(); $("#panel .ptop button").focus() } else dl.scrollTop = st } else if (dl.open) { dl.dataset.quiet = 1; dl.close() }
   if (page !== pg) scrollTo(0, 0);
   if (fk && (!panel || inPanel)) { const el = $((panel ? "#panel " : "") + fk) || (panel ? $("#panel .ptop button") : null); if (el) el.focus({preventScroll: true}) }
   const changed = last !== key; last = key; page = pg;
   const sub = $(".subnav [aria-current]"); if (sub && innerWidth <= 1240) { const n = sub.closest(".subnav"); n.scrollLeft += sub.getBoundingClientRect().left - n.getBoundingClientRect().left - 60 }
-  if (v === "routing") cords(a); paint();
+  if (v === "routing") cords(a); if (v === "test") testPaint(); else if (Q.ear) Q.ear.abort(); paint();
   if (v === "desk" && !P.started && !still() && !document.hidden) { P.started = true; playerGo(false) }
   if (changed && innerWidth <= 1240 && $(".picked")) $(".picked>:last-child").scrollIntoView({block: "nearest"});
 }
@@ -493,6 +544,7 @@ const rid = () => last.split("/")[1], cur = fl => Flow.route(fl, rid());
 const base = () => last.startsWith("outbound") ? last : "desk";
 const A = {
   undo: () => { const u = undo; hush(); if (u) u() }, claim: v => work(v, "claim"), done: v => work(v, "done"), release: v => work(v, "release"), close: () => $("#panel").close(),
+  tnew: () => { testStart(); render(); $("#tin").focus({preventScroll: true}) }, tsay: v => testTell(Q.call.turn(v), v), tmiss: () => testTell(Q.call.unanswered()), tmic: testMic, tloc: v => { Q.loc = v; testStart(); render() }, troute: () => { Q.draft = !!X.draft; Q.loc = X.loc; testStart() },
   play: () => { if (P.on) { playerStop(); paint() } else playerGo($("#hero") ? P.sound : true) }, sound: () => { if (P.on && P.sound) { playerStop(); P.sound = false; paint() } else playerGo(true) }, seek: v => { const s = D.audio[P.id].segments.find(x => x.line === +v); if (s) { P.t = s.start; playerGo(true) } },
   sample: v => { const i = SAMPLES.findIndex(c => c.id === X.sample), snd = P.on && P.sound; X.sample = SAMPLES[(i + +v + SAMPLES.length) % SAMPLES.length].id; render(); if (!still()) playerGo(snd) },
   out: v => { X.calls.out = v; X.calls.n = 25; list() }, more: () => { X.calls.n += 25; list() }, clear: () => { Object.assign(X.calls, {q: "", out: "", src: "", n: 25}); render() },
@@ -517,10 +569,12 @@ const shut = () => { const m = $(".menu"), b = m && m.parentNode.querySelector("
 $("#panel").addEventListener("close", e => { const q = e.target.dataset.quiet; delete e.target.dataset.quiet; if (!q) go(base()) });
 $("#panel").addEventListener("click", e => { if (e.target.id === "panel") e.target.close() });
 addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (!e.target.closest(".who")) shut(); if (b && !b.disabled) A[b.dataset.a](b.dataset.v, b) });
+addEventListener("submit", e => { if (e.target.id !== "tform") return; e.preventDefault(); const t = $("#tin").value; Q.loud = false; testTell(Q.call.turn(t), t) });
 addEventListener("input", e => { const t = e.target; if (t.id === "q") { X.calls.q = t.value; X.calls.n = 25; $("#rows").innerHTML = callTable(); $("#cseg").innerHTML = callSeg() } if (t.id === "seek") seekTo(+t.value) });
 addEventListener("change", e => {
   const t = e.target, d = t.dataset;
-  if (d.f) { X.calls[d.f] = t.value; list() }
+  if (d.t) { Q[d.t] = d.t === "at" ? t.value : !!t.value; testStart(); render() }
+  else if (d.f) { X.calls[d.f] = t.value; list() }
   else if (d.c === "evals") { X.evals = t.checked; render() }
   else if (d.down) { X.down = t.checked ? [...X.down, d.down] : X.down.filter(x => x !== d.down); render() }
   else if (d.step) edit(fl => { const s = cur(fl).steps, cb = fl.destinations[t.value].kind === "callback"; s[d.step] = cb ? {to: t.value} : {to: t.value, ring: s[d.step].ring || 20} })

@@ -12,6 +12,9 @@ browser until you reload.
 
 ## What is worth a look
 
+- **Call it yourself.** Test call lets you be the caller, typed or spoken, and shows the offered times and the booking in the day's
+  calendar. Try it at 9 pm, from another phone, with "my face is swollen", or against call routing that isn't published yet. It runs on
+  a copy of the calendar, so nothing is saved or sent.
 - **Call routing you can test before it goes live.** A route is an ordered list of phones with ring times, ending in a callback. A
   draft is checked, replayed against last week's calls and published as a version. A flow that leaves an emergency without a phone
   staffed day and night can't be published.
@@ -23,6 +26,8 @@ browser until you reload.
   number or time that isn't in the practice's text is replaced by the text that is.
 - **The callback queue.** Every promised callback has a priority and a due time set in code. Two people can't take the same one, and
   a late one alerts Slack once.
+
+![A test call that ended in a booking](docs/screenshots/test-call.png)
 
 | Call routing | A sample call | Filling a cancelled time |
 |---|---|---|
@@ -82,6 +87,7 @@ after the call ─► checked summary ─► calendar, HubSpot, text message
 | `agent.py`, `guard.py` | One call, turn by turn, and the rules that run before the model |
 | `clinic.py` | Practices, slot rules, booking, opening hours |
 | `flow.py`, `identity.py`, `openings.py` | Routing, caller identity, cancelled times |
+| `rehearsal.py` | Test calls on a copy of the calendar |
 | `service.py`, `api.py` | Stored calls, callbacks, campaigns, webhooks; the HTTP API |
 | `integrations.py`, `delivery.py` | Requests after a call; sending each one once |
 | `outbound.py`, `providers.py` | Calling rules, lead scoring; Twilio, Vapi and Retell |
@@ -107,16 +113,18 @@ after the call ─► checked summary ─► calendar, HubSpot, text message
   attempts, and no clinical detail on voicemail. A manager approves a campaign before the front desk can start it.
 - **A prompt has to earn its place.** A new version goes live only if the prompt tests show it ends at least as many calls right, makes
   no more mistakes, and every mistake is caught by a rule.
-- **The browser uses the same rules.** Routing and waiting-list logic is ported to JavaScript for the static demo, and tests compare
-  both on the same cases.
+- **The browser uses the same rules.** Routing, the waiting list and test calls are ported to JavaScript for the static demo, and tests
+  compare both on the same cases, including several hundred random conversations.
 
 ## Limits
 
+- A test call uses simple word rules in place of the model. It shows what the code around the model does, not how well a model
+  understands people. Speaking uses the browser's own speech recognition, which may send the audio to the browser's maker.
 - The demo model is a scripted stand-in that makes typical mistakes on purpose. Its scores show that the rules catch them, not how a real
   model performs. Timings in the demo are simulated.
 - Not run against real services: the Claude model path, texted codes, HubSpot, Google Calendar, Cal.com, Vapi and Retell are built to
   their request formats and tested offline.
-- A live call's state is in memory, so the phone line runs as one process. SQLite is the only store.
+- The state of a live call and of a test call is in memory, so the phone line and the API each run as one process. SQLite is the only store.
 - After a crash the other system is asked before anything is sent again. That is certain only for Google Calendar, which takes our event
   id. Twilio's message API, HubSpot and Cal.com document no idempotency key for these requests, so they are searched by the text, a
   reference in the note and the booking id. If a record shows up there more than a minute late, a repeat is still possible.

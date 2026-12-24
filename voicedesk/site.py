@@ -67,10 +67,10 @@ def build(data: dict, out: Path) -> Path:
     payload = {
         "calls": calls, "audio": audio, "rules": RULES, "stats": data["stats"], "evals": data["evals"], "svc": svc_payload(data["evals"], raw, seed),
         "clinics": {k: {x: v for x, v in d.items() if x != "bookings"} for k, d in seed.items()},
-        "facts": [flow.facts(c) for c in calls], "emergency": guard.EMERGENCY,
+        "facts": [flow.facts(c) for c in calls], "emergency": guard.EMERGENCY, "words": guard.patterns(),
     }
     html = (WEB / "index.html").read_text(encoding="utf-8")
-    for mark, name in {"/*__CSS__*/": "app.css", "/*__ICONS__*/": "icons.js", "/*__FLOW__*/": "flow.js", "/*__OPENINGS__*/": "openings.js", "/*__APP__*/": "app.js"}.items():
+    for mark, name in {"/*__CSS__*/": "app.css", "/*__ICONS__*/": "icons.js", "/*__FLOW__*/": "flow.js", "/*__OPENINGS__*/": "openings.js", "/*__CALL__*/": "call.js", "/*__APP__*/": "app.js"}.items():
         html = html.replace(mark, (WEB / name).read_text(encoding="utf-8"))
     html = html.replace("/*__DATA__*/null", json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))
     out.parent.mkdir(parents=True, exist_ok=True)
