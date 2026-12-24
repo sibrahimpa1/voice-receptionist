@@ -103,6 +103,7 @@
   "bookings": [
     {
       "id": "B-7001",
+      "dob": "1985-06-02",
       "patient": "Rosa Delgado",
       "phone": "+15555550142",
       "service": "cleaning",
@@ -111,6 +112,7 @@
     },
     {
       "id": "B-7002",
+      "dob": "1979-03-14",
       "patient": "Tom Becker",
       "phone": "+15555550177",
       "service": "filling",
@@ -119,6 +121,7 @@
     },
     {
       "id": "B-7003",
+      "dob": "1991-09-27",
       "patient": "Priya Nair",
       "phone": "+15555550188",
       "service": "cleaning",
@@ -127,6 +130,7 @@
     },
     {
       "id": "B-7004",
+      "dob": "1996-12-05",
       "patient": "Li Wei",
       "phone": "+15555550123",
       "service": "new_patient",
@@ -135,6 +139,7 @@
     },
     {
       "id": "B-7005",
+      "dob": "1968-01-19",
       "patient": "Sam Ortiz",
       "phone": "+15555550164",
       "service": "cleaning",

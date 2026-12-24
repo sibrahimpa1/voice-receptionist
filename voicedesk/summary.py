@@ -69,7 +69,7 @@ def code_summary(call) -> str:
 def after_call(call, model) -> dict:
     text = (model.summary(call) if hasattr(model, "summary") else "") or ""
     problems = check_summary(text, call)
-    return {"id": call.id, "at": call.at, "location": call.clinic.data.get("location", ""), "caller_id": call.caller_id,
+    return {"id": call.id, "at": call.at, "identity": call.level, "location": call.clinic.data.get("location", ""), "caller_id": call.caller_id,
             "after_hours": not call.clinic.is_open(),
             "lang": call.lang, "outcome": call.outcome, "handoff": call.handoff, "booking": call.booking, "callback": call.callback,
             "events": call.events, "crm": crm_note(call),

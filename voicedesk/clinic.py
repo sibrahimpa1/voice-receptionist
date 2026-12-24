@@ -32,6 +32,7 @@ class Clinic:
         self.data = copy.deepcopy(data)
         self.now = _t(data["now"])
         self.bookings = self.data["bookings"]
+        self.holds: list = []  # times offered to someone on the waiting list: {"provider", "start", "minutes", "until", "id"}
         self.lock = threading.RLock()  # two calls at once must not both take the last slot
 
     def __deepcopy__(self, memo):
@@ -49,6 +50,10 @@ class Clinic:
             bs = _t(b["start"])
             be = bs + timedelta(minutes=self.data["services"][b["service"]]["minutes"])
             if start < be + buf and bs < end + buf:
+                return True
+        for h in self.holds:
+            hs = _t(h["start"])
+            if h["provider"] == provider and h["id"] != ignore and _t(h["until"]) > self.now and start < hs + timedelta(minutes=h["minutes"]) + buf and hs < end + buf:
                 return True
         return False
 
@@ -99,7 +104,8 @@ class Clinic:
             problem = self.slot_problem(service, provider, _t(start))
             if problem:
                 raise ValueError(problem)
-            b = {"id": f"B-{7001 + len(self.bookings)}", "patient": patient, "phone": phone, "service": service,
+            n = max([int(x["id"].split("-")[1]) for x in self.bookings] or [7000]) + 1
+            b = {"id": f"B-{n}", "patient": patient, "phone": phone, "service": service,
                  "provider": provider, "start": start, "new": True}
             self.bookings.append(b)
             return b
@@ -118,6 +124,17 @@ class Clinic:
     def cancel(self, booking_id: str) -> dict:
         b = next(x for x in self.bookings if x["id"] == booking_id)
         b.update({"cancelled": True, "cancelled_at": self.now.strftime("%Y-%m-%dT%H:%M")})
+        return b
+
+    def reinstate(self, booking_id: str) -> dict:
+        """Undo a cancellation, if the time is still free."""
+        b = next(x for x in self.bookings if x["id"] == booking_id)
+        if not b.get("cancelled"):
+            raise ValueError("the visit is not cancelled")
+        if self._busy(b["provider"], _t(b["start"]), self.data["services"][b["service"]]["minutes"], ignore=booking_id):
+            raise ValueError("someone else has that time now")
+        b.pop("cancelled")
+        b.pop("cancelled_at", None)
         return b
 
     def hours_until(self, booking: dict) -> float:
@@ -140,8 +157,11 @@ class Clinic:
                 return t
         return t
 
-    def find_booking(self, phone: str) -> dict | None:
+    def find_booking(self, phone: str, dob: str | None = None) -> dict | None:
+        """The next visit under a number. A family can share one, so a date of birth picks the person."""
         upcoming = [b for b in self.bookings if b["phone"] == phone and _t(b["start"]) > self.now and not b.get("cancelled")]
+        if dob:
+            upcoming = [b for b in upcoming if b.get("dob") == dob] or [b for b in upcoming if not b.get("dob")]
         return min(upcoming, key=lambda b: b["start"]) if upcoming else None
 
     # ---------- knowledge base ----------
@@ -153,6 +173,62 @@ class Clinic:
 
     def service_label(self, s: str) -> str:
         return self.data["services"][s]["label"]
+
+
+class StoredClinic(Clinic):
+    """The same calendar kept in the service's database, so the phone line, the worker and the front desk see one calendar
+    and a restart loses nothing. Every change reads the current calendar and writes inside one transaction."""
+
+    def __init__(self, data: dict, store):
+        super().__init__(data)
+        self.store, self.name_ = store, data["location"]
+        self.col = f"bookings:{self.name_}"
+        with store.tx():
+            if not store.counts(self.col):
+                for b in self.bookings:
+                    store.put(self.col, b["id"], b, status="booked")
+        self.refresh()
+
+    def refresh(self):
+        rows = self.store.x("SELECT data FROM records WHERE collection=? ORDER BY rowid", (self.col,)).fetchall()
+        self.bookings = self.data["bookings"] = [json.loads(r["data"]) for r in rows]
+        self.holds = []
+        for r in self.store.x("SELECT id, data FROM records WHERE collection='openings' AND status='offering'").fetchall():
+            o = json.loads(r["data"])
+            if o["location"] == self.name_:
+                f = o["offers"][-1]
+                self.holds.append({"id": r["id"], "provider": o["provider"], "start": f["start"], "until": f["expires"],
+                                   "minutes": self.data["services"][f["service"]]["minutes"]})
+        return self
+
+    def _write(self, change, *args):
+        with self.store.tx():
+            self.refresh()
+            b = change(*args)
+            self.store.put(self.col, b["id"], b, status="cancelled" if b.get("cancelled") else "booked")
+            return b
+
+    def add(self, b: dict):
+        self.store.put(self.col, b["id"], b, status="booked")
+        self.refresh()
+
+    def find_slots(self, *a, **k):
+        return self.refresh() and super().find_slots(*a, **k)
+
+    def find_booking(self, *a, **k):
+        return self.refresh() and super().find_booking(*a, **k)
+
+    def book(self, *a):
+        return self._write(super().book, *a)
+
+    def reschedule(self, *a):
+        return self._write(super().reschedule, *a)
+
+    def cancel(self, *a):
+        return self._write(super().cancel, *a)
+
+    def reinstate(self, *a):
+        return self._write(super().reinstate, *a)
 
 
 def local_time(at: datetime, tz: str) -> datetime:

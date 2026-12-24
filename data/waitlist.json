@@ -1,0 +1,16 @@
+{
+ "note": "Synthetic waiting list. Every person and number is made up (555 numbers).",
+ "entries": [
+  {"id": "WL-01", "location": "Downtown", "name": "Nadia Petrov", "phone": "+15555550211", "service": "filling", "soon": true, "days": ["mon", "tue", "thu"], "from": "08:00", "to": "17:00", "notice_hours": 3, "since": "2026-11-16"},
+  {"id": "WL-02", "location": "Downtown", "name": "George Amsel", "phone": "+15555550212", "service": "cleaning", "days": ["mon", "tue", "wed", "thu", "fri"], "from": "08:00", "to": "12:00", "notice_hours": 2, "since": "2026-10-28"},
+  {"id": "WL-03", "location": "Downtown", "name": "Mina Farah", "phone": "+15555550213", "service": "cleaning", "days": ["tue", "wed", "thu"], "from": "08:00", "to": "19:00", "notice_hours": 24, "since": "2026-11-09"},
+  {"id": "WL-04", "location": "Downtown", "name": "Peter Lund", "phone": "+15555550214", "service": "new_patient", "providers": ["dr_osei"], "days": ["mon", "thu", "fri"], "from": "08:00", "to": "17:00", "notice_hours": 4, "since": "2026-11-12"},
+  {"id": "WL-05", "location": "Downtown", "name": "Carla Winter", "phone": "+15555550215", "service": "whitening", "days": ["tue", "wed", "thu"], "from": "10:00", "to": "19:00", "notice_hours": 12, "since": "2026-11-02"},
+  {"id": "WL-06", "location": "Downtown", "name": "Dev Malhotra", "phone": "+15555550216", "service": "cleaning", "days": ["mon", "tue", "wed", "thu", "fri"], "from": "12:00", "to": "19:00", "notice_hours": 2, "since": "2026-11-18"},
+  {"id": "WL-07", "location": "Downtown", "name": "Ingrid Solberg", "phone": "+15555550217", "service": "filling", "days": ["mon", "tue", "wed", "thu", "fri"], "from": "08:00", "to": "13:00", "notice_hours": 24, "since": "2026-11-05"},
+  {"id": "WL-08", "location": "Eastside", "name": "Tobias Renner", "phone": "+15555550218", "service": "cleaning", "days": ["mon", "tue", "wed"], "from": "09:00", "to": "18:00", "notice_hours": 2, "since": "2026-11-03"},
+  {"id": "WL-09", "location": "Eastside", "name": "Yara Haddad", "phone": "+15555550219", "service": "filling", "soon": true, "days": ["mon", "tue", "thu", "sat"], "from": "09:00", "to": "20:00", "notice_hours": 4, "since": "2026-11-19"},
+  {"id": "WL-10", "location": "Eastside", "name": "Simon Achebe", "phone": "+15555550220", "service": "cleaning", "providers": ["hygienist_shah"], "days": ["mon", "tue", "wed", "thu"], "from": "14:00", "to": "20:00", "notice_hours": 12, "since": "2026-10-30"},
+  {"id": "WL-11", "location": "Eastside", "name": "Paula Reiter", "phone": "+15555550221", "service": "new_patient", "days": ["mon", "tue", "thu", "sat"], "from": "09:00", "to": "15:00", "notice_hours": 24, "since": "2026-11-14"}
+ ]
+}

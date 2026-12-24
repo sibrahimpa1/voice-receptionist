@@ -18,6 +18,10 @@
    }
   },
   {
+   "caller": "June 2nd, 1985.",
+   "model": null
+  },
+  {
    "caller": "Yes, please cancel it.",
    "model": {
     "say": "Call us any time to rebook.",

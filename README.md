@@ -125,6 +125,27 @@ Each line has a test in `tests/test_hardening.py`.
 - **Outgoing webhook addresses** must be https and public, checked again at sending time against the address actually connected to.
 - **Exports** neutralise spreadsheet formulas; bodies are size-limited; errors show no internals; containers don't run as root.
 
+## Call routing
+
+`voicedesk/flow.py`. A route is an ordered list of phones per reason, each with its own staffed hours and ring time, ending in
+a callback. The practice manager edits a draft, replays stored calls through it (with any phone set to "nobody picks up"), and
+publishes it as a new version. Publishing is refused while a route ends in silence, has a step nobody can reach, or keeps an
+emergency from a phone that is staffed day and night. A call keeps the version it started with. Any version can be restored,
+and is checked again first. A practice can add its own routes on phrases callers say; an emergency always goes first.
+
+## Who is calling
+
+`voicedesk/identity.py`. An appointment is heard, moved or cancelled only after the number and the patient's date of birth
+match. From another phone the caller also reads back a code texted to the number on the visit. Three misses in a call, or five
+on one number in a day, go to a person with nothing disclosed. Dates of birth and codes are masked in the transcript.
+
+## Cancelled times
+
+`voicedesk/openings.py`. A cancellation or a move frees a time. The waiting list is checked against the real gap: provider,
+length, days and hours, notice. Those who fit are ranked with points a person can check, the others are listed with the reason.
+The time is offered by text to one person at a time and held for them, so the phone agent can't sell it meanwhile. No reply or
+a no goes to the next. A late yes counts only while the time is still free. Undoing the cancellation withdraws the offer.
+
 ## Inbound calls in the service
 
 Every finished call, whether from the live Twilio line, a recording or the simulator, is stored by

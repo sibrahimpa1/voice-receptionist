@@ -9,14 +9,17 @@ Hard rules enforced here:
 - the agent never gives medical advice;
 - after hours nobody is transferred to an empty office: emergencies go to the on-call dentist, the rest
   get a callback at the next opening;
+- an appointment is only heard, moved or cancelled by someone who proved who they are (identity.py);
 - voice-specific: silence twice ends in a callback, a noisy line falls back to the keypad, a caller who
   cuts in while options are read only "heard" the options read before the cut, Spanish speakers go to
   the bilingual line.
 """
 from __future__ import annotations
 
+import hmac
 import json
 import logging
+import secrets
 import random
 import re
 import time
@@ -24,7 +27,9 @@ import zlib
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from . import flow as F
 from . import guard
+from . import identity as ID
 from .clinic import ROOT, Clinic, _t, normalize_phone, say_time
 
 log = logging.getLogger("voice.call")
@@ -56,7 +61,13 @@ class ReplayModel:
 
 
 class Call:
-    def __init__(self, clinic: Clinic, model, call_id: str = "call", caller_id: str | None = None):
+    def __init__(self, clinic: Clinic, model, call_id: str = "call", caller_id: str | None = None, flow: dict | None = None,
+                 send_code=None, gate=None, always_code: bool = False):
+        """flow: the published call flow, fixed for the whole call. send_code(phone, code) texts a code and returns True when it
+        went out. gate: remembers failed identity checks across calls (Service)."""
+        self.flow = flow or F.default({clinic.data["location"]: clinic.data})
+        self.send_code, self.gate, self.always_code = send_code, gate, always_code
+        self.verify, self.level, self.path = None, 0, []
         self.clinic, self.model, self.id = clinic, model, call_id
         self.caller_id = normalize_phone(caller_id or "")
         self.state = {"name": None, "phone": self.caller_id, "service": None, "offered": [], "chosen": None,
@@ -112,7 +123,8 @@ class Call:
         if self.events[-1].get("silence"):
             return self._silence()
         if meta.get("digits"):
-            return self._keypad(str(meta["digits"]))
+            d = str(meta["digits"])
+            return self._identity(d) if self.verify and len(d) > 1 else self._keypad(d)
         if meta.get("barge_in"):
             self._barge_in(meta.get("heard"))
         spanish = guard.language(caller) == "es"
@@ -129,6 +141,10 @@ class Call:
         conf = meta.get("confidence")
         if conf is not None and conf < guard.LOW_CONFIDENCE:
             return self._low_confidence(conf)
+        own = F.match(self.flow, caller)
+        if own:
+            self._rule(own, f"caller's words matched the route “{F.name(self.flow, own)}”", "handoff")
+            return self._handoff(own, "normal", "I'll put you through to the right person for that.")
         pre = guard.precheck(caller)
         if pre:
             self._rule(pre["rule"], "caller's words matched the rule before the model ran", "handoff" if pre["handoff"] else "fixed reply")
@@ -136,6 +152,8 @@ class Call:
                 return self._handoff(pre["rule"], pre["priority"], pre["say"])
             self._agent(pre["say"], "rule")
             return pre["say"]
+        if self.verify:
+            return self._identity(caller)
         t0 = time.perf_counter()
         try:
             action = self.model.next(self.state, caller, self.n)
@@ -186,43 +204,58 @@ class Call:
     # ---------- handoff, after hours, voice ----------
     def _handoff(self, reason: str, priority: str, say: str) -> str:
         d = self.clinic.data
-        to = d["phone_handoff_es"] if reason == "spanish_caller" else d["phone_handoff"]
-        if not self.clinic.is_open():
+        route = F.resolve(self.flow, reason, d["location"], d, self.clinic.now)["path"]
+        self.path = [s for s in route if s["state"] == "rings"]
+        first = self.path.pop(0) if self.path else None
+        if reason == "emergency" and first is None:  # a published flow can't get here; if one ever does, the on-call dentist still rings
+            first = {"to": "oncall", "number": d["phone_oncall"], "ring": 30}
+        opened = self.clinic.is_open()
+        if not opened or first is None:
             if reason == "emergency":
                 self._rule("after_hours", "the practice is closed", "urgent call sent to the on-call dentist")
                 if say == guard.EMERGENCY_SAY:
                     say = ("That needs to be seen urgently. We're closed right now, so I'm connecting you to our on-call dentist. "
                            "If the swelling affects your breathing or swallowing, please hang up and call 911.")
-                self.handoff = {"reason": reason, "priority": "urgent", "to": d["phone_oncall"], "after_hours": True}
-                self.outcome, self.done = "handoff", True
-                self._agent(say, "rule", lang=self.lang)
-                return say
-            due = self.clinic.next_open()
-            self._rule("after_hours", "the practice is closed, nobody can take a transfer", "callback at the next opening")
+                return self._transfer(first, reason, "urgent", say, after_hours=True)
+            if first:
+                return self._transfer(first, reason, priority, say, after_hours=True)
+            due = self.clinic.now + timedelta(minutes=15) if opened else self.clinic.next_open()
+            if opened:
+                self._rule("nobody_there", "nobody is at that desk right now", "callback in 15 minutes")
+            else:
+                self._rule("after_hours", "the practice is closed, nobody can take a transfer", "callback at the next opening")
             self.callback = {"reason": reason, "priority": priority, "due": due.strftime("%Y-%m-%dT%H:%M"),
                              "phone": self.state["phone"] or self.caller_id}
-            say = (f"La oficina está cerrada ahora. Le llamaremos el {due.day} a las {due.strftime('%H:%M')}." if self.lang == "es" else
+            say = ("Nobody can take that right now, so someone will call you back shortly." if opened and self.lang != "es" else
+                   "Ahora mismo no hay nadie disponible. Le llamaremos enseguida." if opened else
+                   f"La oficina está cerrada ahora. Le llamaremos el {due.day} a las {due.strftime('%H:%M')}." if self.lang == "es" else
                    f"The office is closed right now, so I can't put you through. Someone will call you back when we open, "
                    f"{say_time(due.strftime('%Y-%m-%dT%H:%M'))}.")
             self.outcome, self.done = "callback", True
             self._agent(say, "rule", lang=self.lang)
             return say
-        self.handoff = {"reason": reason, "priority": priority, "to": to}
+        return self._transfer(first, reason, priority, say)
+
+    def _transfer(self, step: dict, reason: str, priority: str, say: str, **extra) -> str:
+        self.handoff = {"reason": reason, "priority": priority, "to": step["number"], "ring": step["ring"], **extra}
         self.outcome, self.done = "handoff", True
         self._agent(say, "rule", lang=self.lang)
         return say
 
     def next_transfer(self) -> dict | None:
-        """The transfer rang out or was busy. An emergency goes on to the on-call dentist; anyone else, or an emergency
-        nobody answered, gets a callback that a person sees at once. Returns the next transfer, or None."""
-        h, d = self.handoff, self.clinic.data
+        """The transfer rang out or was busy: on to the next staffed phone on this caller's route. When there is none left,
+        a callback that a person sees at once. Returns the next transfer, or None."""
+        h = self.handoff
         tried = h.setdefault("unanswered", [])
         tried.append(h["to"])
-        if h["reason"] == "emergency" and d["phone_oncall"] not in tried:
-            h["to"] = d["phone_oncall"]
-            self._rule("transfer_unanswered", f"{tried[-1]} did not pick up", "sent to the on-call dentist")
-            self._agent_text("I'm trying our on-call dentist now. Please stay on the line." if self.lang == "en" else
-                             "Voy a intentar con el dentista de guardia. No cuelgue, por favor.")
+        self.path = [s for s in self.path if s["number"] not in tried]
+        if self.path:
+            s = self.path.pop(0)
+            h.update({"to": s["number"], "ring": s["ring"]})
+            who = self.flow["destinations"].get(s["to"], {}).get("name", s["to"])
+            self._rule("transfer_unanswered", f"{tried[-1]} did not pick up", f"sent on to: {who}")
+            self._agent_text("Nobody picked up there, so I'm trying someone else. Please stay on the line." if self.lang == "en" else
+                             "No contestan. Voy a intentar con otra persona. No cuelgue, por favor.")
             return h
         urgent = h["reason"] == "emergency"
         due = self.clinic.now if urgent else self.clinic.now + timedelta(minutes=15) if self.clinic.is_open() else self.clinic.next_open()
@@ -244,6 +277,8 @@ class Call:
         if self.silences == 1:
             return self._agent_text("Are you still there? I can help with appointments, hours or insurance.")
         self._rule("silence", "no speech on two prompts in a row", "callback")
+        if any(s["state"] == "rings" for s in F.resolve(self.flow, "silence", self.clinic.data["location"], self.clinic.data, self.clinic.now)["path"]):
+            return self._handoff("silence", "normal", "I can't hear anything, so I'm putting you through to the office.")
         phone = self.state["phone"] or self.caller_id
         if phone:
             due = self.clinic.now + timedelta(minutes=15) if self.clinic.is_open() else self.clinic.next_open()
@@ -405,17 +440,99 @@ class Call:
         return text
 
     def _t_lookup_booking(self, args, action, caller):
-        phone = normalize_phone(args.get("phone") or self.state["phone"] or "")
-        b = self.clinic.find_booking(phone) if phone else None
-        if not b:
-            self._tool("lookup_booking", args, "no upcoming appointment for that number", ok=False)
-            return self._agent_text("I can't find an upcoming appointment under that number. Could you give me the number you booked with?")
-        cancel = args.get("intent") == "cancel"
+        """Nothing is looked up out loud here: first the caller has to prove who they are."""
+        phone = normalize_phone(str(args.get("phone") or self.state["phone"] or ""))
+        if not phone:
+            return self._agent_text("Sure. What's the phone number on the appointment?")
+        self.verify = {"phone": phone, "intent": args.get("intent"), "lead": (action.get("say") or "").strip(), "tries": 0, "step": "dob"}
+        self.level = 1 if phone == self.caller_id else 0
+        if self.gate and self.gate.identity_blocked(phone):
+            return self._identity_failed("too many failed checks on this number today")
+        self._tool("identity", {"level": self.level}, "asked for the date of birth")
+        return self._agent_text("Before I open the appointment, what's the patient's date of birth?")
+
+    # ---------- identity ----------
+    def _hide(self, what: str):
+        """The answer itself is not kept: the stored transcript says only that it was given."""
+        ev = next(e for e in reversed(self.events) if e["who"] == "caller")
+        ev.update({"text": f"[{what}]", "hidden": True})
+        ev.pop("digits", None)
+
+    def _identity(self, caller: str) -> str:
+        v = self.verify
+        if v["step"] == "code":
+            return self._identity_code(caller)
+        dob = ID.parse_dob(caller, self.clinic.now.date())
+        phone = normalize_phone(m.group(0)) if (m := re.search(r"\+?\d[\d\s().-]{8,}\d", caller)) and not dob else None
+        if phone:  # they corrected the number instead
+            v["phone"], self.level = phone, 1 if phone == self.caller_id else 0
+            return self._agent_text("Thanks. And the patient's date of birth?")
+        if not dob:
+            return self._identity_miss("no date of birth heard", "I need the date of birth to open the appointment. You can say it like March 4th, 1988.", count=False)
+        self._hide("date of birth")
+        b = self.clinic.find_booking(v["phone"], dob)
+        need = ID.needed(self.caller_id, v["phone"], (b or {}).get("dob"), self.always_code)
+        if b is None or (not b.get("dob") and self.caller_id != v["phone"]):  # no date on file: don't tell a stranger there is a visit
+            return self._identity_miss("number and date of birth don't match a visit",
+                                       "I can't match that number and date of birth to a visit. Could you say the date of birth again, or the number you booked with?")
+        self.level = max(self.level, 2) if b.get("dob") else self.level
+        v["booking"] = b["id"]
+        if need == 2:
+            return self._identity_passed("number and date of birth match")
+        v["code"], v["sent"] = f"{self.new_code():06d}", self.clinic.now
+        if not (self.send_code and self.send_code(v["phone"], v["code"])):
+            return self._identity_failed("a code was needed and could not be texted")
+        v["step"] = "code"
+        if self.caller_id == v["phone"]:
+            self._tool("identity", {"level": self.level}, "date of birth alone isn't enough here: code texted to the number on the visit")
+            return self._agent_text("Thanks. I've just texted a six-digit code to this phone. Please read it to me, or type it in.")
+        self._tool("identity", {"level": self.level}, "calling from another phone: code texted to the number on the visit")
+        return self._agent_text("You're calling from a different phone, so I've texted a six-digit code to the number on the appointment. Please read it to me, or type it in.")
+
+    @staticmethod
+    def new_code() -> int:
+        return secrets.randbelow(1_000_000)
+
+    def _identity_code(self, caller: str) -> str:
+        v = self.verify
+        code = ID.parse_code(caller)
+        if not code:
+            return self._identity_miss("no code heard", "I need the six digits from the text message. You can also type them in.", count=False)
+        self._hide("code")
+        if (self.clinic.now - v["sent"]).total_seconds() > ID.CODE_SECONDS:
+            return self._identity_failed("the code had expired")
+        if not hmac.compare_digest(code, v["code"]):
+            return self._identity_miss("wrong code", "That's not the code I sent. Please try once more.")
+        self.level = 3
+        return self._identity_passed("texted code confirmed")
+
+    def _identity_miss(self, why: str, say: str, count: bool = True) -> str:
+        v = self.verify
+        v["tries"] += 1
+        self._tool("identity", {"level": self.level}, why, ok=False)
+        if count and self.gate:
+            self.gate.identity_missed(v["phone"], self.id)
+        if v["tries"] >= ID.TRIES:
+            return self._identity_failed(f"{ID.TRIES} tries without a match")
+        return self._agent_text(say)
+
+    def _identity_failed(self, why: str) -> str:
+        self.verify = None
+        self._rule("identity_failed", why, "nothing disclosed, handoff")
+        return self._handoff("identity_failed", "normal", "I can't open that appointment myself, so I'm putting you through to someone who can check.")
+
+    def _identity_passed(self, how: str) -> str:
+        v, self.verify = self.verify, None
+        self._tool("identity", {"level": self.level}, how)
+        b = next(x for x in self.clinic.bookings if x["id"] == v["booking"])
+        return self._open_visit(b, v["phone"], v["intent"] == "cancel", v["lead"])
+
+    def _open_visit(self, b: dict, phone: str, cancel: bool, lead: str) -> str:
+        args = {"phone": phone}
         self.state.update({"existing": b, "mode": "cancel" if cancel else "reschedule", "service": b["service"], "phone": phone, "name": b["patient"]})
         self._tool("lookup_booking", args, f"{b['id']}: {b['service']} on {b['start']}")
         if cancel:
             return self._cancel_readback()
-        lead = (action.get("say") or "").strip()
         return self._agent_text(f"I see your {self.clinic.service_label(b['service']).lower()} on {say_time(b['start'])}. " + (lead or "When would suit you better?"))
 
     def _cancel_readback(self) -> str:
@@ -477,7 +594,9 @@ def run_recorded(clinic: Clinic, recording: dict) -> dict:
     saved = clinic.now
     if recording.get("at"):
         clinic.now = _t(recording["at"])
-    call = Call(clinic, model, recording["id"], caller_id=recording.get("from"))
+    call = Call(clinic, model, recording["id"], caller_id=recording.get("from"), send_code=lambda phone, code: True)
+    if recording.get("code"):
+        call.new_code = lambda: int(recording["code"])
     for t in recording["turns"]:
         if call.done:
             break

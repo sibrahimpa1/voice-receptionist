@@ -14,7 +14,7 @@ import statistics
 from datetime import datetime, timedelta
 
 PRIORITY = {"emergency": "urgent", "upset_caller": "high", "asked_for_person": "high", "spanish_caller": "normal",
-            "silence": "normal", "noisy_line": "normal", "agent_unavailable": "high"}
+            "silence": "normal", "noisy_line": "normal", "agent_unavailable": "high", "identity_failed": "high"}
 RANK = {"urgent": 0, "high": 1, "normal": 2}
 GRACE_MINUTES = 30
 
@@ -55,7 +55,7 @@ def overdue(callbacks: list, now: datetime, grace: int = GRACE_MINUTES) -> list:
 
 # ---------- quality drift ----------
 def _answer_ms(call):
-    return [sum(v for k, v in e["latency"].items() if k in ("stt", "llm", "tools", "tts")) for e in call.get("events", [])
+    return [sum(v or 0 for k, v in e["latency"].items() if k in ("stt", "llm", "tools", "tts")) for e in call.get("events", [])
             if e.get("who") == "agent" and e.get("latency")]
 
 

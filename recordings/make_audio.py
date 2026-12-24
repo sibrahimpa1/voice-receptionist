@@ -1,4 +1,4 @@
-"""Renders the recorded calls to audio for the demo's call player (macOS: uses `say` and `afconvert`).
+"""Renders the sample calls to audio for the demo's call player (macOS: uses `say` and `afconvert`).
 
 Each line is spoken by a synthetic voice, the agent's pause before answering is that turn's latency,
 silence is silence, a keypad press is a real DTMF tone, a noisy line gets line noise, and a caller who
@@ -69,6 +69,8 @@ def render(call: dict, voice: str, tmp: Path) -> tuple:
             audio.extend(silence(0.1 if e.get("barge_in") else 0.45))
             if e.get("silence"):
                 seg = silence(3.5)
+            elif e.get("hidden"):  # a date of birth or a code is masked in the audio, as it is in the transcript
+                seg = array.array("h", [int(2600 * math.sin(2 * math.pi * 440 * i / RATE)) for i in range(int(1.4 * RATE))])
             elif e.get("digits"):
                 seg = tone(str(e["digits"])) + silence(0.2)
             else:
@@ -92,7 +94,7 @@ def main():
     day = run_day()
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
-        for i, call in enumerate(day["calls"]):
+        for i, call in enumerate(sorted(day["calls"], key=lambda c: c["id"])):
             audio, meta = render(call, CALLERS[i % len(CALLERS)], tmp)
             wav = tmp / "call.wav"
             with wave.open(str(wav), "wb") as w:

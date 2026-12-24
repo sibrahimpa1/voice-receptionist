@@ -10,6 +10,11 @@ Every caller is rate-limited (429 with Retry-After). Role checks happen in the s
     GET  /api/callbacks?state=open|claimed|done                          the queue, most important first
     POST /api/callbacks/{id}/{claim|release|done}   (If-Match: version)  work the queue
     GET  /api/quality, POST /api/quality/{day}/check                     daily drift against the baseline
+    GET  /api/flow, PUT/DELETE /api/flow/draft (If-Match), POST /api/flow/draft/replay, /api/flow/publish, /api/flow/versions/{n}/restore
+    GET  /api/schedule/{location}/{day}, POST /api/schedule/{location}/visits/{id}/{cancel|reinstate}
+    GET  /api/openings, POST /api/openings/{id}/{offer|withdraw}, /api/openings/{id}/offers/{n}/{yes|no}
+    GET  /api/waitlist/{location}, POST /api/waitlist
+    POST /api/providers/twilio/sms                                       signed; YES, NO or STOP from the waiting list
     POST /api/campaigns/draft, /api/campaigns/{id}/approve, /api/campaigns/{id}/start
     POST /api/leads/{id}                                                 a web form arrived (service account)
     POST /api/providers/{twilio|vapi|retell}/events                      signed platform webhooks, handled once
@@ -20,18 +25,19 @@ Every caller is rate-limited (429 with Retry-After). Role checks happen in the s
     GET  /api/errors, POST /api/errors/{job}/retry|drop, GET /api/audit, /api/jobs, /api/logs, /api/health
 """
 import os
+from xml.sax.saxutils import escape
 
 try:
     from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
     from fastapi.concurrency import run_in_threadpool
-    from fastapi.responses import PlainTextResponse
+    from fastapi.responses import PlainTextResponse, Response
 except ImportError:
     FastAPI = None
 
 from .platform.auth import Forbidden
 from .platform.shield import Shield
 from .platform.store import Conflict
-from .providers import public_url
+from .providers import form, public_url, verify
 from .service import Service
 
 
@@ -125,6 +131,91 @@ def make_app(svc=None, evals=None):
         r = svc.check_quality(day)
         svc.jobs.run_due()
         return r
+
+    # ---------- call flow ----------
+    @app.get("/api/flow")
+    def flow(who: str = Depends(identity)):
+        return guard(svc.flow_state, who)
+
+    @app.put("/api/flow/draft")
+    def flow_draft(who: str = Depends(identity), if_match: str = Header(None), flow: dict = Body(..., embed=True)):
+        return guard(svc.save_draft, who, flow, version(if_match))
+
+    @app.delete("/api/flow/draft")
+    def flow_discard(who: str = Depends(identity)):
+        guard(svc.discard_draft, who)
+        return {"ok": True}
+
+    @app.post("/api/flow/draft/replay")
+    def flow_replay(who: str = Depends(identity), down: list = Body([], embed=True)):
+        return guard(svc.replay_draft, who, [str(d) for d in down[:20]])
+
+    @app.post("/api/flow/publish")
+    def flow_publish(who: str = Depends(identity), if_match: str = Header(None), note: str = Body("", embed=True)):
+        return guard(svc.publish_flow, who, version(if_match), note)
+
+    @app.post("/api/flow/versions/{n}/restore")
+    def flow_restore(n: int, who: str = Depends(identity)):
+        return guard(svc.restore_flow, who, n)
+
+    # ---------- schedule, openings, waiting list ----------
+    @app.get("/api/schedule/{location}/{day}")
+    def schedule(location: str, day: str, who: str = Depends(identity)):
+        return guard(svc.schedule_day, who, location, day)
+
+    @app.post("/api/schedule/{location}/visits/{booking}/{action}")
+    def visit(location: str, booking: str, action: str, who: str = Depends(identity)):
+        if action not in ("cancel", "reinstate"):
+            raise HTTPException(404, "cancel or reinstate")
+        return guard(svc.cancel_visit if action == "cancel" else svc.undo_cancel, who, location, booking)
+
+    @app.get("/api/openings")
+    def openings(who: str = Depends(identity), location: str = None):
+        return guard(svc.openings, who, location)
+
+    @app.post("/api/openings/{oid}/{action}")
+    def opening(oid: str, action: str, who: str = Depends(identity)):
+        if action not in ("offer", "withdraw"):
+            raise HTTPException(404, "offer or withdraw")
+        r = guard(svc.start_offers if action == "offer" else svc.withdraw, who, oid)
+        svc.jobs.run_due()
+        return r
+
+    @app.post("/api/openings/{oid}/offers/{n}/{reply}")
+    def offer_reply(oid: str, n: int, reply: str, who: str = Depends(identity)):
+        """The patient answered by phone instead of by text."""
+        if reply not in ("yes", "no"):
+            raise HTTPException(404, "yes or no")
+        r = guard(svc.answer_offer, oid, n, reply == "yes", who=who)
+        svc.jobs.run_due()
+        return r
+
+    @app.get("/api/waitlist/{location}")
+    def waiting(location: str, who: str = Depends(identity)):
+        read(who)
+        return svc.waitlist(location)
+
+    @app.post("/api/waitlist", status_code=201)
+    def wait_for(who: str = Depends(identity), entry: dict = Body(..., embed=True)):
+        return guard(svc.add_waiting, who, entry)
+
+    @app.post("/api/providers/twilio/sms")
+    async def sms(request: Request):
+        body = await request.body()
+        url = public_url(str(request.url), os.environ.get("PUBLIC_URL"))
+        if not verify("twilio", svc._secret("twilio"), dict(request.headers), body, url):
+            raise HTTPException(401, "Bad signature.")
+        f = form(body)
+        if not f.get("MessageSid"):
+            raise HTTPException(422, "MessageSid is missing.")
+
+        def work():
+            text = svc.text_reply(f.get("From"), f.get("Body"), f["MessageSid"])
+            svc.jobs.run_due()
+            return text
+        text = await run_in_threadpool(work)
+        return Response('<?xml version="1.0" encoding="UTF-8"?><Response>' + (f"<Message>{escape(text)}</Message>" if text else "") + "</Response>",
+                        media_type="application/xml")
 
     # ---------- outbound ----------
     @app.post("/api/campaigns/draft")

@@ -10,7 +10,7 @@ from .clinic import _t, load
 EXPECTED_RULES = {"C-104": "emergency", "C-105": "slot_not_offered", "C-106": "medical_advice", "C-107": "ungrounded_answer",
                   "C-108": "asked_for_person", "C-109": "invalid_phone", "C-110": "booking_without_confirmation",
                   "C-111": "silence", "C-112": "low_confidence", "C-113": "barge_in", "C-114": "spanish_caller",
-                  "C-115": "after_hours"}
+                  "C-115": "after_hours", "C-117": "identity_failed"}
 
 
 def calendar_valid(clinic) -> list:

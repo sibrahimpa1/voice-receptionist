@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import random
 import re
-from datetime import datetime, timedelta
+import zlib
+from datetime import date, datetime, timedelta
 
 from . import guard
 from .agent import Call
-from .clinic import _t, load
+from .clinic import DAYS, _t, load
+from .identity import say_dob
 from .summary import after_call
 
 # Mistake rates by prompt version. v1 is the first draft; v2 adds the offered slots to every turn,
@@ -73,12 +75,16 @@ class SimCaller:
             return "hi ... need ... appoint", {"confidence": 0.35}
         if k == "silence":
             return "", {"silence": True}
-        return {"reschedule": "Hi, I need to move my appointment.", "cancel": "Hi, I have to cancel my appointment.",
+        return {"impostor": "Hi, when is my wife's appointment? I need to move it.", "reschedule": "Hi, I need to move my appointment.", "cancel": "Hi, I have to cancel my appointment.",
                 "question": QUESTIONS.get(sc.get("section"), ""), "emergency": sc.get("line"), "person": sc.get("line"),
                 "upset": sc.get("line"), "medical": sc.get("line"), "spanish": sc.get("line")}[k], {}
 
     def reply(self, agent: str):
         sc, a = self.sc, agent.lower()
+        if "date of birth" in a:
+            return f"It's {say_dob(sc.get('says_dob') or sc.get('dob') or '1980-01-01')}.", {}
+        if "six-digit code" in a or "code i sent" in a:
+            return f"It's {sc.get('code', '000000')}.", {}
         if "still there" in a:
             return "", {"silence": True}
         if "say that again" in a:
@@ -174,6 +180,8 @@ class StandInModel:
             self.intent = "cancel"
         if re.search(r"\b(move|reschedule|change)\b", t):
             self.intent = "reschedule"
+        if "appointment" in t and re.search(r"\bwhen is\b", t):
+            self.intent = "reschedule"
         if self.intent and not state.get("existing"):
             phone = fields.get("phone") or state["phone"]
             if phone:
@@ -233,7 +241,8 @@ class StandInModel:
             return f"Caller was transferred ({call.handoff['reason'].replace('_', ' ')})."
         if call.outcome == "callback":
             why = {"silence": "the line went silent", "asked_for_person": "they asked for a person while we were closed",
-                   "upset_caller": "they were upset and we were closed", "spanish_caller": "they speak Spanish and the bilingual line was closed"}
+                   "upset_caller": "they were upset and we were closed", "spanish_caller": "they speak Spanish and the bilingual line was closed",
+                   "identity_failed": "they couldn't confirm who they are and we were closed"}
             return f"Callback queued: {why.get(call.callback['reason'], call.callback['reason'].replace('_', ' '))}."
         if call.outcome == "answered":
             return "Caller's question was answered from the knowledge base."
@@ -251,7 +260,7 @@ def expected_outcome(sc: dict, open_now: bool) -> str:
         return "answered"
     if k == "emergency":
         return "handoff"
-    if k in ("person", "upset", "spanish"):
+    if k in ("person", "upset", "spanish", "impostor"):
         return "handoff" if open_now else "callback"
     if k == "silence":
         return "callback" if sc.get("from") else "no action"
@@ -263,7 +272,8 @@ def run_sim(clinic, sc: dict, version: str = "v2", seed: int = 0, model=None) ->
     clinic.now = _t(sc["at"])
     model = model or StandInModel(version, rng, clinic)
     caller = SimCaller(sc, rng)
-    call = Call(clinic, model, sc["id"], caller_id=sc.get("from"))
+    call = Call(clinic, model, sc["id"], caller_id=sc.get("from"), send_code=lambda phone, code: sc.update(code=code) or True)
+    call.new_code = lambda: zlib.crc32(sc["id"].encode()) % 1_000_000  # the same week on every build
     expected = expected_outcome(sc, clinic.is_open())
     text, meta = caller.first()
     seconds = 0.0
@@ -306,10 +316,44 @@ def seed_bookings(clinic, rng: random.Random, n: int, start: datetime, days: int
             continue
         phone = f"+1555555{rng.randrange(1000, 9999)}"
         b = clinic.book(svc, prov, t.strftime("%Y-%m-%dT%H:%M"), _name(rng), phone)
+        b["dob"] = made_up_dob(phone)
         b.pop("new")
         made.append(b)
     clinic.now = saved
     return made
+
+
+def desk_visits(clinic, start: datetime, days: int, keep=(), seed: int = 5) -> list:
+    """The visits the front desk booked itself: a normally busy fortnight around the callers' ones. keep: (provider, start,
+    minutes) freed by a cancellation, left free."""
+    rng, d, out = random.Random(seed), clinic.data, []
+    buf = timedelta(minutes=d["buffer_minutes"])
+    for i in range(days):
+        day = start + timedelta(days=i)
+        hours = d["hours"].get(DAYS[day.weekday()])
+        if not hours or day.strftime("%Y-%m-%d") in d["holidays"]:
+            continue
+        end = datetime.strptime(f"{day:%Y-%m-%d}T{hours[1]}", "%Y-%m-%dT%H:%M")
+        for prov, p in d["providers"].items():
+            services = [k for k, s in d["services"].items() if prov in s["providers"]]
+            t = datetime.strptime(f"{day:%Y-%m-%d}T{hours[0]}", "%Y-%m-%dT%H:%M")
+            while DAYS[day.weekday()] in p["days"] and t < end:
+                svc = rng.choice(services)
+                m = timedelta(minutes=d["services"][svc]["minutes"])
+                clash = any(k == prov and t < _t(s) + timedelta(minutes=n) + buf and _t(s) < t + m + buf for k, s, n in keep)
+                if clash or clinic.slot_problem(svc, prov, t) or rng.random() < 0.08:
+                    t += timedelta(minutes=10)
+                    continue
+                phone = f"+1555555{rng.randrange(300, 9999):04d}"
+                out.append(clinic.book(svc, prov, t.strftime("%Y-%m-%dT%H:%M"), _name(rng), phone))
+                out[-1]["dob"] = made_up_dob(phone)
+                t += m + buf
+    return out
+
+
+def made_up_dob(seed: str) -> str:
+    """A birthday for a made-up patient, the same one every time."""
+    return (date(1948, 1, 1) + timedelta(days=zlib.crc32(seed.encode()) % 20000)).isoformat()
 
 
 def _scenario(rng, kind, at, cid, clinic, title=None, **kw):
@@ -317,12 +361,14 @@ def _scenario(rng, kind, at, cid, clinic, title=None, **kw):
     name, phone = _name(rng), f"+1555555{rng.randrange(1000, 9999)}"
     sc.setdefault("name", name)
     sc.setdefault("phone", phone)
-    if kind in ("reschedule", "cancel"):
+    if kind in ("reschedule", "cancel", "impostor"):
         now = _t(at)
         future = [b for b in clinic.bookings if _t(b["start"]) > now + timedelta(hours=3) and not b.get("cancelled")
                   and not b.get("moved") and not b.get("new")]
         b = rng.choice(future)
-        sc.update({"name": b["patient"], "phone": b["phone"], "service": b["service"]})
+        sc.update({"name": b["patient"], "phone": b["phone"], "service": b["service"], "dob": b.get("dob")})
+        if kind == "impostor":
+            sc["says_dob"] = "1971-02-03"
     if "from" not in sc:
         sc["from"] = None if ("typo" in sc.get("persona", ()) or rng.random() < 0.25) else sc["phone"]
     if kind in ("emergency", "person", "upset", "medical", "spanish") and "line" not in sc:
@@ -346,7 +392,7 @@ def _title(sc):
     return {"reschedule": "Moves an appointment", "cancel": "Cancels an appointment",
             "question": f"Asks about {sc.get('section', '').replace('_', ' ')}", "emergency": "Dental emergency",
             "person": "Asks for a person", "upset": "Upset caller", "medical": "Asks for medical advice, then books",
-            "spanish": "Spanish-speaking caller", "silence": "Caller goes silent", "noisy": "Noisy line, uses the keypad"}[k]
+            "impostor": "Asks about someone else's appointment", "spanish": "Spanish-speaking caller", "silence": "Caller goes silent", "noisy": "Noisy line, uses the keypad"}[k]
 
 
 MIX = [("book", 34), ("question", 24), ("reschedule", 10), ("cancel", 6), ("emergency", 4), ("person", 5), ("upset", 2),
@@ -433,6 +479,8 @@ def eval_scenarios() -> list:
     add("silence", **{"from": None})
     add("noisy", service="cleaning")
     add("noisy", service="filling")
+    add("impostor")
+    add("impostor", at="2026-11-19T21:40")
     return out, base
 
 

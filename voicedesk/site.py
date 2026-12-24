@@ -32,14 +32,14 @@ def _slim(c: dict, source: str) -> dict:
     return {**{k: c.get(k) for k in keep}, "source": source}
 
 
-def svc_payload(evals: dict, calls=None) -> dict:
+def svc_payload(evals: dict, calls=None, seed=None) -> dict:
     """The operations service after the demo Monday (fake clock: the same on every build)."""
     from . import providers as PV
     from .platform.logs import RECENT
     from .service import demo_run
 
     RECENT.clear()
-    svc = demo_run(evals=evals, calls=calls)
+    svc = demo_run(evals=evals, calls=calls, seed=seed)
     snap = svc.snapshot()
     snap["logs"] = [{k: v for k, v in line.items() if k != "ts"} for line in list(RECENT)[-80:]]
     smp = PV.samples()
@@ -68,7 +68,8 @@ def build(data: dict, out: Path) -> Path:
     from .sim import weekend_calls
     weekend = weekend_calls()
     payload["calls"] += [_slim(c, "simulated") for c in weekend]
-    payload["svc"] = svc_payload(data["evals"], [(c, "recorded") for c in day["calls"]] + [(c, "simulated") for c in week["calls"] + weekend])
+    payload["svc"] = svc_payload(data["evals"], [(c, "recorded") for c in day["calls"]] + [(c, "simulated") for c in week["calls"] + weekend],
+                                 {d["location"]: d for d in week["clinics"].values()})
     for d in payload["clinics"].values():
         d.pop("bookings", None)
     html = TEMPLATE.replace("/*__DATA__*/null", json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))

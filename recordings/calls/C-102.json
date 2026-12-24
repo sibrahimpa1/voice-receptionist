@@ -4,6 +4,7 @@
  "expected": "rescheduled",
  "model": "replay: scripted model outputs",
  "at": "2026-11-20T12:18",
+ "from": "+15555550177",
  "turns": [
   {
    "caller": "Hi, I need to move my appointment on Monday.",
@@ -24,6 +25,10 @@
     },
     "fields": {}
    }
+  },
+  {
+   "caller": "March 14th, 1979.",
+   "model": null
   },
   {
    "caller": "Something Thursday afternoon if possible.",

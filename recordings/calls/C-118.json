@@ -1,0 +1,73 @@
+{
+ "id": "C-118",
+ "title": "Calls from another phone: code texted to the number on file",
+ "expected": "rescheduled",
+ "model": "replay: scripted model outputs",
+ "at": "2026-11-19T13:31",
+ "from": "+15555550166",
+ "code": "407219",
+ "turns": [
+  {
+   "caller": "Hi, I need to move my cleaning on Tuesday. The number is 555-555-0188.",
+   "model": {
+    "say": "When would suit you better?",
+    "tool": "lookup_booking",
+    "args": {
+     "phone": "555-555-0188"
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "September 27th, 1991.",
+   "model": null
+  },
+  {
+   "caller": "It's 4 0 7, 2 1 9.",
+   "model": null
+  },
+  {
+   "caller": "The Monday after, in the morning, please.",
+   "model": {
+    "say": "Sure.",
+    "tool": "find_slots",
+    "args": {
+     "service": "cleaning",
+     "part_of_day": "morning",
+     "after": "2026-11-30"
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "The first one.",
+   "model": {
+    "say": "",
+    "tool": "choose",
+    "args": {
+     "option": 1
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Yes, that's right.",
+   "model": {
+    "say": "We'll text you a reminder the day before.",
+    "tool": "book",
+    "args": {},
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Thank you.",
+   "model": {
+    "say": "You're welcome, Priya. Goodbye!",
+    "tool": "end_call",
+    "args": {},
+    "fields": {}
+   }
+  }
+ ],
+ "summary": "Priya Nair moved her cleaning to Monday at 8 am; she called from another phone and confirmed with a texted code."
+}

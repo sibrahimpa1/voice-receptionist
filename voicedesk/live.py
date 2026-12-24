@@ -76,11 +76,11 @@ class ClaudeModel:
         return self._ask("Write a one-sentence summary of this call for the CRM. Plain text.")
 
 
-def twiml(say: str, gather: bool = True, dial: str | None = None, hangup: bool = False, lang: str = "en", ring: int = 25) -> str:
+def twiml(say: str, gather: bool = True, dial: str | None = None, hangup: bool = False, lang: str = "en", ring: int = 25, digits: int = 1) -> str:
     voice = 'voice="Polly.Lupe" language="es-US"' if lang == "es" else 'voice="Polly.Joanna"'
     parts = ['<?xml version="1.0" encoding="UTF-8"?><Response>']
     if gather:
-        parts.append(f'<Gather input="speech dtmf" numDigits="1" action="/turn" method="POST" speechTimeout="auto" timeout="5" '
+        parts.append(f'<Gather input="speech dtmf" numDigits="{digits}" action="/turn" method="POST" speechTimeout="auto" timeout="5" '
                      f'language="{"es-US" if lang == "es" else "en-US"}"><Say {voice}>{escape(say)}</Say></Gather>')
         parts.append('<Redirect method="POST">/turn</Redirect>')
     else:
@@ -125,7 +125,7 @@ def make_app(model_factory=None, clinic=None, clock=None, deliver_outbox: bool =
     token = auth_token or os.environ.get("TWILIO_AUTH_TOKEN")
     app = FastAPI(title="Voice receptionist (Twilio webhook)", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(Shield, max_body=64 * 1024)
-    clinic = clinic or load()
+    clinic = clinic or (service.clinic if service else load())
     clock = clock or (lambda: local_time(datetime.now(timezone.utc), clinic.data["timezone"]))  # the practice's clock, not the server's
     sessions: dict = {}
     door = threading.Lock()
@@ -148,6 +148,12 @@ def make_app(model_factory=None, clinic=None, clock=None, deliver_outbox: bool =
     def xml(s: str) -> Response:
         return Response(content=s, media_type="application/xml")
 
+    def text_code(phone, code):
+        """Straight out, not through the queue: the caller is waiting. False (no keys, or Twilio refused) hands the call to a person."""
+        e = {"system": "Twilio SMS", "action": "send code", "method": "POST", "url": "https://api.twilio.com/2010-04-01/Accounts/{TWILIO_ACCOUNT_SID}/Messages.json",
+             "body": {"To": phone, "From": "{TWILIO_NUMBER}", "Body": f"{code} is your code for {clinic.data['name'].split(' (')[0]}. Only read it out if you called us."}}
+        return deliver(e, timeout=5)["status"].startswith("sent")
+
     def open_session(f: dict) -> Session:
         sid, now = f["CallSid"], time.monotonic()
         with door:
@@ -156,7 +162,9 @@ def make_app(model_factory=None, clinic=None, clock=None, deliver_outbox: bool =
             if sid not in sessions:
                 while len(sessions) >= MAX_SESSIONS:  # the oldest finished call goes first
                     del sessions[min(sessions, key=lambda k: (not sessions[k].recorded, sessions[k].at))]
-                sessions[sid] = Session(Call(clinic, factory(sid), sid, caller_id=f.get("From")), now)
+                sessions[sid] = Session(Call(clinic, factory(sid), sid, caller_id=f.get("From"), send_code=text_code, gate=service,
+                                             flow=service.flow() if service else None,
+                                             always_code=bool(service and int(service.s.setting("identity_always_code")))), now)
             sessions[sid].at = now
             return sessions[sid]
 
@@ -175,19 +183,24 @@ def make_app(model_factory=None, clinic=None, clock=None, deliver_outbox: bool =
         while len(finished) > MAX_SESSIONS:
             del finished[next(iter(finished))]
         if service is not None:
-            service.record_call(result, clinic.data["location"], "live")
-            if deliver_outbox:
-                service.queue_outbox(result["outbox"])
+            try:
+                service.record_call(result, clinic.data["location"], "live")
+                if deliver_outbox:
+                    service.queue_outbox(result["outbox"])
+            except Exception as exc:  # noqa: BLE001 - the caller still gets put through; the status callback stores the call again
+                s.recorded = False
+                log.error("call not stored", extra={"ctx": {"call": call.id, "error": type(exc).__name__}})
+                return
             service.jobs.run_due()
         elif deliver_outbox:
             threading.Thread(target=lambda: result.update(outbox=[deliver(e) for e in result["outbox"]]), daemon=True).start()
 
     def answer(call, reply: str) -> str:
         if call.handoff and call.outcome == "handoff":
-            return twiml(reply, gather=False, dial=call.handoff["to"], lang=call.lang)
+            return twiml(reply, gather=False, dial=call.handoff["to"], lang=call.lang, ring=call.handoff.get("ring", 25))
         if call.done:
             return twiml(reply, gather=False, hangup=True, lang=call.lang)
-        return twiml(reply, lang=call.lang)
+        return twiml(reply, lang=call.lang, digits={"code": 6, "dob": 8}.get((call.verify or {}).get("step"), 1))
 
     def once(f: dict, work) -> str:
         """Twilio repeats a request it got no answer to. The repeat gets the same answer and the turn does not run twice."""
@@ -243,7 +256,7 @@ def make_app(model_factory=None, clinic=None, clock=None, deliver_outbox: bool =
             again = call.next_transfer()
             text = call.events[-1]["text"]
             if again:
-                return twiml(text, gather=False, dial=again["to"], lang=call.lang)
+                return twiml(text, gather=False, dial=again["to"], lang=call.lang, ring=again.get("ring", 25))
             if service is not None:
                 service.transfer_missed(call.id, call.callback, call.events)
                 service.jobs.run_due()

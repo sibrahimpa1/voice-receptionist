@@ -1,0 +1,34 @@
+{
+ "id": "C-117",
+ "title": "Asks about someone else's appointment: nothing disclosed",
+ "expected": "handoff",
+ "model": "replay: scripted model outputs",
+ "at": "2026-11-19T13:05",
+ "from": "+15555550171",
+ "turns": [
+  {
+   "caller": "Hi, can you tell me when my wife's appointment is? Her number is 555-555-0188.",
+   "model": {
+    "say": "",
+    "tool": "lookup_booking",
+    "args": {
+     "phone": "555-555-0188"
+    },
+    "fields": {}
+   }
+  },
+  {
+   "caller": "Um, I think it's May 3rd, 1990.",
+   "model": null
+  },
+  {
+   "caller": "Or maybe May 3rd, 1991.",
+   "model": null
+  },
+  {
+   "caller": "I'm not sure, sorry.",
+   "model": null
+  }
+ ],
+ "summary": "Caller asked about another patient's visit and could not confirm the date of birth; nothing disclosed, transferred to the front desk."
+}
